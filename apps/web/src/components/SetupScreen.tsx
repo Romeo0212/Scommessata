@@ -253,7 +253,7 @@ export function SetupScreen({
   };
 
   return (
-    <div className="h-[100dvh] w-full overflow-hidden flex flex-col items-center justify-start pt-3 sm:pt-7 md:pt-9 pb-2.5 sm:pb-4 px-3 sm:px-6 relative">
+    <div className="min-h-[100dvh] w-full overflow-y-auto overflow-x-hidden flex flex-col items-center justify-start pt-2 sm:pt-7 md:pt-9 pb-2 sm:pb-4 px-2.5 sm:px-6 relative">
       {/* Warm lamp ambient halo */}
       <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[540px] h-[300px] rounded-full bg-amber-300/10 blur-3xl" />
 
@@ -261,14 +261,14 @@ export function SetupScreen({
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
-        className="relative w-full max-w-2xl flex flex-col items-center gap-2 sm:gap-3"
+        className="relative w-full max-w-2xl flex flex-col items-center gap-1.5 sm:gap-3"
       >
         {/* Fixed-Position Parlor Title Header */}
-        <header className="text-center flex flex-col items-center gap-1 sm:gap-1.5 shrink-0">
-          <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-amber-50 drop-shadow-[0_2px_12px_rgba(0,0,0,0.55)] leading-none">
+        <header className="text-center flex flex-col items-center gap-0.5 sm:gap-1.5 shrink-0">
+          <h1 className="font-display text-[26px] sm:text-5xl font-bold tracking-tight text-amber-50 drop-shadow-[0_2px_12px_rgba(0,0,0,0.55)] leading-none">
             Scommessata
           </h1>
-          <div className="flex items-center gap-3 w-44 sm:w-56">
+          <div className="flex items-center gap-2.5 sm:gap-3 w-40 sm:w-56">
             <span className="h-px flex-1 bg-gradient-to-r from-transparent to-amber-300/50" />
             <div className="flex items-center gap-2">
               <SuitIcon suit="DENARI" className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -278,13 +278,13 @@ export function SetupScreen({
             </div>
             <span className="h-px flex-1 bg-gradient-to-l from-transparent to-amber-300/50" />
           </div>
-          <p className="text-[11px] sm:text-xs font-medium text-amber-100/65 tracking-wide">
+          <p className="text-[10px] sm:text-xs font-medium text-amber-100/65 tracking-normal sm:tracking-wide leading-tight">
             Mazzo italiano da 40 carte · Offline vs Bot o Lobby Private con Amici
           </p>
         </header>
 
         {/* Compact Parlor Card with Stationary Top Tabs & Consistent Body Height */}
-        <div className="parlor-panel w-full rounded-3xl p-3.5 sm:p-5 flex flex-col gap-3">
+        <div className="parlor-panel w-full rounded-2xl sm:rounded-3xl p-2.5 sm:p-5 flex flex-col gap-2 sm:gap-3">
           {/* 3-Tab Mode Selector */}
           <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/35 border border-amber-200/15 shrink-0">
             <button
@@ -325,18 +325,18 @@ export function SetupScreen({
             </button>
           </div>
 
-          {/* Tab Content Area — Consistent Height Across All 3 Tabs */}
-          <div className="min-h-[348px] sm:min-h-[366px] flex flex-col">
+          {/* Tab Content Area — Consistent Height Across All 3 Tabs on Desktop */}
+          <div className="min-h-0 sm:min-h-[366px] flex flex-col">
             {/* Tab 1: Offline vs Bot */}
             {tab === 'offline' && (
               <form
                 onSubmit={handleOfflineSubmit}
-                className="flex-1 flex flex-col justify-between gap-2.5 sm:gap-3"
+                className="flex-1 flex flex-col justify-between gap-2 sm:gap-3"
               >
-                <div className="space-y-2.5 sm:space-y-3">
+                <div className="space-y-1.5 sm:space-y-3">
                   {/* Row 1: Nickname + Players Count */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-x-5">
-                    <div className="space-y-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-x-5">
+                    <div className="space-y-0.5 sm:space-y-1">
                       <label
                         htmlFor="nickname"
                         className="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/80"
@@ -350,16 +350,16 @@ export function SetupScreen({
                         value={prefs.nickname}
                         onChange={(e) => setPrefs((p) => ({ ...p, nickname: e.target.value }))}
                         placeholder="Il tuo nome al tavolo"
-                        className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3 py-1.5 sm:py-2 text-sm font-semibold text-amber-50 placeholder:text-amber-100/35 focus:outline-none focus:border-amber-300/70 transition shadow-inner"
+                        className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3 py-1 sm:py-2 text-xs sm:text-sm font-semibold text-amber-50 placeholder:text-amber-100/35 focus:outline-none focus:border-amber-300/70 transition shadow-inner"
                       />
                     </div>
 
-                    <div className="space-y-1">
+                    <div className="space-y-0.5 sm:space-y-1">
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
                           Giocatori
                         </span>
-                        <span className="text-xs font-extrabold text-amber-300 tabular-nums">
+                        <span className="text-[11px] sm:text-xs font-extrabold text-amber-300 tabular-nums">
                           {prefs.playerCount} al tavolo
                         </span>
                       </div>
@@ -369,7 +369,7 @@ export function SetupScreen({
                             key={n}
                             type="button"
                             onClick={() => handlePlayerCountChange(n)}
-                            className={`h-8 sm:h-9 rounded-lg text-xs font-bold transition cursor-pointer ${
+                            className={`h-7 sm:h-9 rounded-lg text-xs font-bold transition cursor-pointer ${
                               prefs.playerCount === n
                                 ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-amber-950 shadow-md'
                                 : 'bg-black/25 text-amber-100/75 border border-amber-100/12 hover:bg-white/10'
@@ -383,13 +383,13 @@ export function SetupScreen({
                   </div>
 
                   {/* Row 2: Initial Lives + Bot Difficulty Preset (Facile / Medio / Difficile / Mista) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-x-5">
-                    <div className="space-y-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-x-5">
+                    <div className="space-y-0.5 sm:space-y-1">
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
                           Vite iniziali
                         </span>
-                        <span className="text-xs font-extrabold text-amber-300 tabular-nums">
+                        <span className="text-[11px] sm:text-xs font-extrabold text-amber-300 tabular-nums">
                           {prefs.initialLives} {prefs.initialLives === 1 ? 'vita' : 'vite'}
                         </span>
                       </div>
@@ -402,9 +402,9 @@ export function SetupScreen({
                           onChange={(e) =>
                             setPrefs((p) => ({ ...p, initialLives: Number(e.target.value) }))
                           }
-                          className="w-full accent-amber-400 cursor-pointer"
+                          className="w-full h-4 sm:h-auto accent-amber-400 cursor-pointer"
                         />
-                        <div className="flex justify-between text-[10px] text-amber-100/45 font-medium -mt-1">
+                        <div className="flex justify-between text-[9px] sm:text-[10px] text-amber-100/45 font-medium -mt-0.5 sm:-mt-1 leading-none">
                           <span>1</span>
                           <span>5</span>
                           <span>10</span>
@@ -413,7 +413,7 @@ export function SetupScreen({
                       </div>
                     </div>
 
-                    <div className="space-y-1">
+                    <div className="space-y-0.5 sm:space-y-1">
                       <span className="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
                         Difficoltà Bot
                       </span>
@@ -423,7 +423,7 @@ export function SetupScreen({
                             key={opt.value}
                             type="button"
                             onClick={() => handlePresetChange(opt.value)}
-                            className={`py-1.5 px-1 rounded-lg text-[10px] sm:text-xs font-bold transition cursor-pointer ${
+                            className={`py-1 sm:py-1.5 px-1 rounded-lg text-[10px] sm:text-xs font-bold transition cursor-pointer ${
                               botPreset === opt.value
                                 ? 'bg-emerald-700/90 text-amber-50 border border-amber-300/35 shadow'
                                 : 'text-amber-100/70 hover:text-amber-50'
@@ -446,9 +446,9 @@ export function SetupScreen({
                           type="button"
                           onClick={() => handleCycleBotDifficulty(idx)}
                           title={`Bot ${idx + 1}: ${chip.label} (clicca per cambiare)`}
-                          className={`flex-1 max-w-[82px] min-w-0 flex flex-col items-center justify-center px-1 py-1 rounded-lg border transition cursor-pointer ${chip.className}`}
+                          className={`flex-1 max-w-[82px] min-w-0 flex flex-col items-center justify-center px-1 py-0.5 sm:py-1 rounded-lg border transition cursor-pointer ${chip.className}`}
                         >
-                          <span className="text-[10px] leading-tight opacity-80 font-bold">
+                          <span className="text-[9px] sm:text-[10px] leading-tight opacity-80 font-bold">
                             <span className="sm:hidden">B{idx + 1}</span>
                             <span className="hidden sm:inline">Bot {idx + 1}</span>
                           </span>
@@ -462,17 +462,17 @@ export function SetupScreen({
                   </div>
 
                   {/* Row 4: End Mode */}
-                  <div className="space-y-1.5 pt-1 border-t border-amber-200/12">
-                    <span className="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/80 pt-1">
+                  <div className="space-y-1 sm:space-y-1.5 pt-1.5 sm:pt-2 border-t border-amber-200/12">
+                    <span className="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
                       Modalità di fine partita
                     </span>
-                    <div className="flex items-center gap-1 p-1 rounded-xl bg-black/30 border border-amber-100/12">
+                    <div className="flex items-center gap-1 p-0.5 sm:p-1 rounded-xl bg-black/30 border border-amber-100/12">
                       {END_MODE_OPTIONS.map((mode) => (
                         <button
                           key={mode.value}
                           type="button"
                           onClick={() => setPrefs((p) => ({ ...p, endMode: mode.value }))}
-                          className={`flex-auto h-8 sm:h-9 px-2 sm:px-3 rounded-lg whitespace-nowrap text-[11px] min-[380px]:text-xs font-bold transition cursor-pointer flex items-center justify-center ${
+                          className={`flex-auto h-7 sm:h-9 px-2 sm:px-3 rounded-lg whitespace-nowrap text-[11px] min-[380px]:text-xs font-bold transition cursor-pointer flex items-center justify-center ${
                             prefs.endMode === mode.value
                               ? 'bg-gradient-to-b from-amber-300/95 to-amber-500/90 text-amber-950 shadow'
                               : 'text-amber-100/70 hover:text-amber-50 hover:bg-white/5'
@@ -490,7 +490,7 @@ export function SetupScreen({
                       ))}
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 min-h-[24px] px-0.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 min-h-[18px] sm:min-h-[24px] px-0.5">
                       <p className="text-[10px] sm:text-xs text-amber-100/70 leading-snug">
                         {activeEndMode.desc}
                       </p>
@@ -521,7 +521,7 @@ export function SetupScreen({
 
                 <button
                   type="submit"
-                  className="w-full flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-sm sm:text-base shadow-[0_8px_24px_rgba(217,154,36,0.34),inset_0_1px_0_rgba(255,250,220,0.65)] transition cursor-pointer"
+                  className="w-full flex items-center justify-center gap-2 py-2 sm:py-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-sm sm:text-base shadow-[0_8px_24px_rgba(217,154,36,0.34),inset_0_1px_0_rgba(255,250,220,0.65)] transition cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-current" />
                   Inizia Partita
@@ -689,11 +689,11 @@ export function SetupScreen({
           </div>
 
           {/* Bottom Secondary Buttons (Always visible on all tabs) */}
-          <div className="grid grid-cols-2 gap-2 pt-0.5 shrink-0">
+          <div className="grid grid-cols-2 gap-2 pt-0 sm:pt-0.5 shrink-0">
             <button
               type="button"
               onClick={onOpenStats}
-              className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer"
+              className="flex items-center justify-center gap-1.5 py-1.5 sm:py-2 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer"
             >
               <BarChart3 className="w-3.5 h-3.5 text-amber-300" />
               Statistiche
@@ -701,7 +701,7 @@ export function SetupScreen({
             <button
               type="button"
               onClick={onOpenRules}
-              className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer"
+              className="flex items-center justify-center gap-1.5 py-1.5 sm:py-2 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer"
             >
               <BookOpen className="w-3.5 h-3.5 text-emerald-300" />
               Regole rapide

@@ -82,6 +82,7 @@ export function App() {
   const isOnlineLobby = online.room?.status === 'LOBBY';
   const isOnlinePlaying = Boolean(online.room?.status === 'PLAYING' && online.view);
   const isOfflinePlaying = Boolean(offline.view);
+  const isPlaying = isOnlinePlaying || isOfflinePlaying;
 
   const onlineMembersById = useMemo(() => {
     const map: Record<string, RoomMember> = {};
@@ -100,7 +101,13 @@ export function App() {
     (online.connectionStatus === 'connecting' || online.connectionStatus === 'reconnecting');
 
   return (
-    <div className="h-[100dvh] w-full overflow-hidden text-amber-50">
+    <div
+      className={
+        isPlaying
+          ? 'h-[100dvh] w-full overflow-hidden text-amber-50'
+          : 'min-h-[100dvh] w-full overflow-x-hidden text-amber-50'
+      }
+    >
       {!isOnlineLobby && !isOnlinePlaying && !isOfflinePlaying && (
         <SetupScreen
           initialPreferences={preferences}

@@ -134,7 +134,7 @@ export function LobbyScreen({
   const inviteLink = `${window.location.origin}${window.location.pathname}?room=${room.roomCode}`;
 
   return (
-    <div className="h-[100dvh] w-full overflow-hidden flex flex-col justify-between px-3 sm:px-5 py-2 sm:py-3 max-w-5xl mx-auto">
+    <div className="min-h-[100dvh] w-full overflow-y-auto overflow-x-hidden flex flex-col justify-between px-3 sm:px-5 py-2 sm:py-3 max-w-5xl mx-auto">
       {/* Top Bar */}
       <header className="shrink-0 flex items-center justify-between gap-2">
         <button
@@ -198,11 +198,11 @@ export function LobbyScreen({
       </AnimatePresence>
 
       {/* Main Content Panel */}
-      <main className="flex-1 min-h-0 flex items-center justify-center py-2 sm:py-3">
+      <main className="flex-1 flex items-center justify-center py-2 sm:py-3">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="parlor-panel w-full max-h-full rounded-3xl p-3.5 sm:p-5 flex flex-col gap-3 sm:gap-4"
+          className="parlor-panel w-full rounded-3xl p-3.5 sm:p-5 flex flex-col gap-3 sm:gap-4"
         >
           {/* Invite Action Strip */}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-amber-200/12">

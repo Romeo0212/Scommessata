@@ -53,77 +53,93 @@ export function RoundSummaryModal({
         </div>
 
         <div className="p-3 sm:p-5">
-          <table className="w-full text-xs sm:text-sm border-collapse table-auto">
-            <thead>
-              <tr className="text-[10px] sm:text-[11px] uppercase tracking-wider text-amber-100/55 border-b border-white/10">
-                <th className="text-left pb-2 sm:pb-2.5 pr-1.5 sm:pr-3 font-semibold">
-                  <span className="sm:hidden">Gioc.</span>
-                  <span className="hidden sm:inline">Giocatore</span>
-                </th>
-                <th className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold">
-                  <span className="sm:hidden">Dich.</span>
-                  <span className="hidden sm:inline">Scommessa</span>
-                </th>
-                <th className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold">Prese</th>
-                <th className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold">Scarto</th>
-                <th className="text-right pb-2 sm:pb-2.5 pl-1.5 sm:pl-3 font-semibold">
-                  <span className="sm:hidden text-rose-300" aria-label="Vite">♥</span>
-                  <span className="hidden sm:inline">Vite</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5">
-              {summary.players.map((row) => {
-                const isHuman = row.playerId === humanId;
-                const exact = row.livesLost === 0;
-                return (
-                  <tr
-                    key={row.playerId}
-                    className={isHuman ? 'bg-amber-400/10' : ''}
-                  >
-                    <td className="py-2 sm:py-2.5 pr-1.5 sm:pr-3 font-semibold">
-                      <span className="flex items-center gap-1 sm:gap-1.5 min-w-0">
-                        <span
-                          className={`truncate max-w-[85px] sm:max-w-none ${
-                            isHuman ? 'text-amber-200' : 'text-white'
-                          }`}
-                        >
-                          {row.name}
-                        </span>
-                        {exact && (
-                          <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-                        )}
-                        {row.eliminatedNow && (
-                          <span className="inline-flex items-center gap-0.5 px-1 sm:px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 text-[9px] sm:text-[10px] font-bold shrink-0">
-                            <Skull className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
-                            KO
+          <div className="-mx-2 sm:-mx-3">
+            <table className="w-full text-xs sm:text-sm border-separate border-spacing-0 table-auto">
+              <thead>
+                <tr className="text-[10px] sm:text-[11px] uppercase tracking-wider text-amber-100/55">
+                  <th className="text-left pb-2 sm:pb-2.5 pl-2.5 sm:pl-3 pr-1.5 sm:pr-3 font-semibold border-b border-white/10">
+                    <span className="sm:hidden">Gioc.</span>
+                    <span className="hidden sm:inline">Giocatore</span>
+                  </th>
+                  <th className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold border-b border-white/10">
+                    <span className="sm:hidden">Dich.</span>
+                    <span className="hidden sm:inline">Scommessa</span>
+                  </th>
+                  <th className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold border-b border-white/10">
+                    Prese
+                  </th>
+                  <th className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold border-b border-white/10">
+                    Scarto
+                  </th>
+                  <th className="text-right pb-2 sm:pb-2.5 pl-1.5 sm:pl-3 pr-2.5 sm:pr-3 font-semibold border-b border-white/10">
+                    <span className="sm:hidden text-rose-300" aria-label="Vite">♥</span>
+                    <span className="hidden sm:inline">Vite</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {summary.players.map((row, idx) => {
+                  const isHuman = row.playerId === humanId;
+                  const exact = row.livesLost === 0;
+                  const isLast = idx === summary.players.length - 1;
+                  const cellBg = isHuman ? 'bg-amber-400/12' : '';
+                  const cellBorder = !isLast && !isHuman ? 'border-b border-white/5' : '';
+                  return (
+                    <tr key={row.playerId}>
+                      <td
+                        className={`py-2 sm:py-2.5 pl-2.5 sm:pl-3 pr-1.5 sm:pr-3 font-semibold first:rounded-l-lg ${cellBg} ${cellBorder}`}
+                      >
+                        <span className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+                          <span
+                            className={`truncate max-w-[85px] sm:max-w-none ${
+                              isHuman ? 'text-amber-200' : 'text-white'
+                            }`}
+                          >
+                            {row.name}
                           </span>
+                          {exact && (
+                            <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
+                          )}
+                          {row.eliminatedNow && (
+                            <span className="inline-flex items-center gap-0.5 px-1 sm:px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 text-[9px] sm:text-[10px] font-bold shrink-0">
+                              <Skull className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                              KO
+                            </span>
+                          )}
+                        </span>
+                      </td>
+                      <td
+                        className={`py-2 sm:py-2.5 px-1.5 sm:px-3 text-center font-mono tabular-nums text-amber-100/90 ${cellBg} ${cellBorder}`}
+                      >
+                        {row.bid}
+                      </td>
+                      <td
+                        className={`py-2 sm:py-2.5 px-1.5 sm:px-3 text-center font-mono tabular-nums text-amber-100/90 ${cellBg} ${cellBorder}`}
+                      >
+                        {row.tricksWon}
+                      </td>
+                      <td
+                        className={`py-2 sm:py-2.5 px-1.5 sm:px-3 text-center font-bold tabular-nums ${cellBg} ${cellBorder}`}
+                      >
+                        {exact ? (
+                          <span className="text-emerald-300">0</span>
+                        ) : (
+                          <span className="text-rose-300">-{row.livesLost}</span>
                         )}
-                      </span>
-                    </td>
-                    <td className="py-2 sm:py-2.5 px-1.5 sm:px-3 text-center font-mono tabular-nums text-amber-100/90">
-                      {row.bid}
-                    </td>
-                    <td className="py-2 sm:py-2.5 px-1.5 sm:px-3 text-center font-mono tabular-nums text-amber-100/90">
-                      {row.tricksWon}
-                    </td>
-                    <td className="py-2 sm:py-2.5 px-1.5 sm:px-3 text-center font-bold tabular-nums">
-                      {exact ? (
-                        <span className="text-emerald-300">0</span>
-                      ) : (
-                        <span className="text-rose-300">-{row.livesLost}</span>
-                      )}
-                    </td>
-                    <td className="py-2 sm:py-2.5 pl-1.5 sm:pl-3 text-right font-bold tabular-nums">
-                      <span className={row.livesAfter <= 0 ? 'text-rose-300' : 'text-white'}>
-                        {row.livesAfter}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      </td>
+                      <td
+                        className={`py-2 sm:py-2.5 pl-1.5 sm:pl-3 pr-2.5 sm:pr-3 text-right font-bold tabular-nums last:rounded-r-lg ${cellBg} ${cellBorder}`}
+                      >
+                        <span className={row.livesAfter <= 0 ? 'text-rose-300' : 'text-white'}>
+                          {row.livesAfter}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
 
           {onlineReady ? (
             <div className="mt-4 sm:mt-5 flex items-center gap-3">

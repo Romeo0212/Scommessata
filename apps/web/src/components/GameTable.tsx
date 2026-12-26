@@ -80,15 +80,15 @@ interface TableRadii {
 function getTableRadii(totalPlayers: number, isMobile: boolean): TableRadii {
   if (isMobile) {
     if (totalPlayers >= 7) {
-      return { rxSeat: 54, rySeat: 50, rxCard: 33, ryCard: 36 };
+      return { rxSeat: 51.5, rySeat: 55, rxCard: 32, ryCard: 29 };
     }
     if (totalPlayers === 6) {
-      return { rxSeat: 54, rySeat: 50, rxCard: 34, ryCard: 35 };
+      return { rxSeat: 51.5, rySeat: 55, rxCard: 32, ryCard: 28 };
     }
     if (totalPlayers === 5) {
-      return { rxSeat: 54, rySeat: 50, rxCard: 34, ryCard: 34 };
+      return { rxSeat: 51.5, rySeat: 55, rxCard: 32, ryCard: 27 };
     }
-    return { rxSeat: 54, rySeat: 50, rxCard: 33, ryCard: 32 };
+    return { rxSeat: 51.5, rySeat: 55, rxCard: 31, ryCard: 25 };
   }
 
   // Desktop (>= 640px) — true horizontal oval
@@ -142,13 +142,13 @@ function getClockwiseFirstActiveId(view: PlayerView): string | null {
 
 function ThinkingDots() {
   return (
-    <span className="inline-flex items-center gap-0.5" aria-label="Sta pensando">
+    <span className="inline-flex items-center justify-center gap-1" aria-label="Sta pensando">
       {[0, 1, 2].map((i) => (
         <motion.span
           key={i}
-          className="w-1 h-1 rounded-full bg-amber-300"
-          animate={{ opacity: [0.3, 1, 0.3], y: [0, -2, 0] }}
-          transition={{ duration: 0.9, repeat: Infinity, delay: i * 0.18 }}
+          className="block w-1 h-1 rounded-full bg-amber-300"
+          animate={{ opacity: [0.3, 1, 0.3], scale: [0.75, 1.15, 0.75] }}
+          transition={{ duration: 1.05, repeat: Infinity, ease: 'easeInOut', delay: i * 0.18 }}
         />
       ))}
     </span>
@@ -193,10 +193,10 @@ function OpponentSeat({
 
   return (
     <div
-      className={`relative flex flex-col items-center gap-1 rounded-2xl border backdrop-blur-md transition-all ${
+      className={`relative flex flex-col items-center gap-0.5 sm:gap-1 rounded-2xl border backdrop-blur-md transition-all ${
         dense
-          ? 'px-1.5 py-1 sm:px-2.5 sm:py-1.5 min-w-[66px] sm:min-w-[90px] max-w-[84px] sm:max-w-[116px]'
-          : 'px-2 py-1.5 sm:px-3 sm:py-2 min-w-[78px] sm:min-w-[104px] max-w-[104px] sm:max-w-[132px]'
+          ? 'px-1.5 py-0.5 sm:px-2.5 sm:py-1.5 min-w-[60px] sm:min-w-[90px] max-w-[78px] sm:max-w-[116px]'
+          : 'px-1.5 py-1 sm:px-3 sm:py-2 min-w-[70px] sm:min-w-[104px] max-w-[88px] sm:max-w-[132px]'
       } ${
         player.eliminated
           ? 'bg-black/45 border-white/10 opacity-50'
@@ -213,7 +213,7 @@ function OpponentSeat({
       {isDealer && (
         <span
           title="Mazziere"
-          className="absolute -top-2 -right-2 z-10 w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-gradient-to-b from-amber-200 to-amber-500 text-amber-950 font-black text-[9px] sm:text-[10px] flex items-center justify-center shadow border border-amber-100"
+          className="absolute -top-2 right-0.5 sm:-right-2 z-10 w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-gradient-to-b from-amber-200 to-amber-500 text-amber-950 font-black text-[9px] sm:text-[10px] flex items-center justify-center shadow border border-amber-100"
         >
           M
         </span>
@@ -223,7 +223,7 @@ function OpponentSeat({
       {isFirstOfHand && !player.eliminated && (
         <span
           title="Primo di mano"
-          className="absolute -top-2 -left-2 z-10 px-1 h-4 sm:h-5 rounded-full bg-emerald-700 text-amber-100 font-extrabold text-[8px] sm:text-[9px] flex items-center justify-center shadow border border-amber-200/40"
+          className="absolute -top-2 left-0.5 sm:-left-2 z-10 px-1 h-4 sm:h-5 rounded-full bg-emerald-700 text-amber-100 font-extrabold text-[8px] sm:text-[9px] flex items-center justify-center shadow border border-amber-200/40"
         >
           1°
         </span>
@@ -283,7 +283,7 @@ function OpponentSeat({
 
       {/* Thinking indicator for active bot */}
       {isActiveTurn && player.isBot && !player.eliminated && (
-        <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-300/35">
+        <div className="inline-flex items-center justify-center gap-1.5 px-2 py-1 rounded-full bg-amber-400/15 border border-amber-300/35">
           <ThinkingDots />
           <span className="hidden sm:inline text-[9px] font-semibold text-amber-200 leading-none">
             Pensa…
@@ -504,20 +504,27 @@ export function GameTable({
     .reduce((acc, p) => acc + (p.bid ?? 0), 0);
 
   let statusText = '';
+  let mobileStatusText = '';
   if (view.phase === 'DEALING') {
     statusText = view.isBlindRound
       ? 'Distribuzione mano alla cieca…'
       : `Distribuzione ${view.cardsInRound} carte…`;
+    mobileStatusText = view.isBlindRound ? 'Mano alla cieca…' : 'Distribuzione…';
   } else if (view.phase === 'BIDDING' && !isHumanBidding) {
-    statusText = `Scommessa di ${activeTurnPlayer?.name ?? '…'}`;
+    const name = activeTurnPlayer?.name ?? '…';
+    statusText = `Scommessa di ${name}`;
+    mobileStatusText = `Scommette ${name}`;
   } else if (view.phase === 'PLAYING_TRICK') {
-    statusText = isHumanPlaying
-      ? 'Tocca a te: gioca una carta'
-      : `Turno di ${activeTurnPlayer?.name ?? '…'}`;
+    const name = activeTurnPlayer?.name ?? '…';
+    statusText = isHumanPlaying ? 'Tocca a te: gioca una carta' : `Turno di ${name}`;
+    mobileStatusText = isHumanPlaying ? 'Tocca a te' : `Turno di ${name}`;
   } else if (view.phase === 'BLIND_REVEAL') {
     statusText = 'Rivelazione carte alla cieca!';
+    mobileStatusText = 'Carte rivelate!';
   } else if (view.phase === 'BLIND_ACE_CHOICE' && !isHumanBlindAce) {
-    statusText = `${blindAcePlayer?.name ?? '…'} sceglie l’Asso di Denari…`;
+    const name = blindAcePlayer?.name ?? '…';
+    statusText = `${name} sceglie l’Asso di Denari…`;
+    mobileStatusText = `Asso: ${name}`;
   }
 
   const blindOwnCard =
@@ -664,7 +671,7 @@ export function GameTable({
       {/* Oval Table Stage — Pure Polar Clockwise Layout */}
       <main className="relative flex-1 min-h-0 flex items-center justify-center my-0.5 sm:my-1">
         {/* Oval Table + Perimeter Seats Wrapper (shared coordinate space so seats hug the wood rail) */}
-        <div className="relative w-[74%] sm:w-[76%] md:w-[72%] h-[78%] sm:h-[76%] max-w-[780px] max-h-[450px]">
+        <div className="relative w-[74%] sm:w-[76%] md:w-[72%] h-[74%] sm:h-[76%] mt-2.5 sm:mt-0 max-w-[780px] max-h-[450px]">
           {/* Oval Wooden-Bezel Table */}
           <div
             className={`table-wood-rail relative w-full h-full rounded-[46%] sm:rounded-[50%] transition-shadow ${
@@ -689,18 +696,32 @@ export function GameTable({
                   isCompactTrickTable ? 'table-trick-78' : ''
                 }`}
               >
-                {/* Phase Status Pill (top when felt is empty, center of ring when cards are played) */}
-                {statusText && !isHumanBidding && !isHumanBlindAce && (
-                  <div
-                    className={`absolute left-1/2 -translate-x-1/2 z-20 px-2.5 sm:px-3 py-1 rounded-full bg-black/45 border border-amber-200/20 text-[10px] sm:text-xs font-semibold text-amber-100 whitespace-nowrap shadow backdrop-blur-xs ${
-                      view.currentTrick.length > 0
-                        ? 'top-1/2 -translate-y-1/2 max-w-[54%] sm:max-w-[56%] truncate'
-                        : 'top-4 sm:top-6'
-                    }`}
-                  >
-                    {statusText}
-                  </div>
-                )}
+                {/* Centered Phase Status Pill & Empty-Felt Round Marker (always in the open center, never under 12 o'clock) */}
+                {!isHumanBidding &&
+                  !isHumanBlindAce &&
+                  (view.currentTrick.length === 0 || Boolean(statusText)) && (
+                    <div
+                      className={`pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center justify-center gap-1.5 ${
+                        view.currentTrick.length > 0
+                          ? 'max-w-[44%] sm:max-w-[54%]'
+                          : 'max-w-[74%] sm:max-w-[64%]'
+                      }`}
+                    >
+                      {view.currentTrick.length === 0 && (
+                        <span className="text-[10px] sm:text-xs font-semibold uppercase tracking-[0.2em] text-amber-200/30 whitespace-nowrap">
+                          {view.cardsInRound > 1
+                            ? `Presa ${Math.max(1, view.trickNumber)} / ${view.cardsInRound}`
+                            : 'Manche alla cieca'}
+                        </span>
+                      )}
+                      {statusText && (
+                        <div className="px-2 sm:px-3 py-0.5 sm:py-1 rounded-full bg-black/45 border border-amber-200/20 text-[10px] sm:text-xs font-semibold text-amber-100 whitespace-nowrap shadow backdrop-blur-xs max-w-full truncate">
+                          <span className="sm:hidden">{mobileStatusText}</span>
+                          <span className="hidden sm:inline">{statusText}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
               {/* Bidding Overlay Directly Inside Empty Center of Felt */}
               <AnimatePresence>
@@ -817,15 +838,6 @@ export function GameTable({
                 )}
               </AnimatePresence>
 
-              {/* Empty trick subtle round marker */}
-              {!isHumanBidding && !isHumanBlindAce && view.currentTrick.length === 0 && (
-                <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.2em] text-amber-200/25 pointer-events-none">
-                  {view.cardsInRound > 1
-                    ? `Presa ${Math.max(1, view.trickNumber)} / ${view.cardsInRound}`
-                    : 'Manche alla cieca'}
-                </span>
-              )}
-
               {/* Spatially Oriented Played Cards — Exact Polar Ellipse */}
               <AnimatePresence>
                 {view.currentTrick.map((played) => {
@@ -893,7 +905,7 @@ export function GameTable({
               {/* TRICK_RESULT Banner — Centered in the Open Eye of the Card Ring */}
               <AnimatePresence>
                 {view.phase === 'TRICK_RESULT' && trickWinnerPlayer && (
-                  <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 flex justify-center max-w-[56%] sm:max-w-[58%]">
+                  <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 flex justify-center max-w-[46%] sm:max-w-[56%]">
                     {canAdvanceTrickManually ? (
                       <motion.button
                         type="button"
@@ -917,7 +929,7 @@ export function GameTable({
                             {trickWinnerPlayer.name} vince
                           </span>
                           <span className="inline-flex items-center gap-0.5 text-[9px] font-bold opacity-85">
-                            Tocca
+                            Avanti
                             <ArrowRight className="w-2.5 h-2.5 shrink-0" />
                           </span>
                         </span>

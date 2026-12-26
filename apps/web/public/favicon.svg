@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="feltBg" cx="50%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#1e4937" />
+      <stop offset="65%" stop-color="#132a20" />
+      <stop offset="100%" stop-color="#0b1a13" />
+    </radialGradient>
+    <linearGradient id="goldBorder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde68a" />
+      <stop offset="50%" stop-color="#d9a441" />
+      <stop offset="100%" stop-color="#92631b" />
+    </linearGradient>
+    <radialGradient id="coinOuter" cx="38%" cy="30%" r="72%">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="48%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#b45309" />
+    </radialGradient>
+    <radialGradient id="coinInner" cx="42%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#fffbeb" />
+      <stop offset="55%" stop-color="#fde68a" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </radialGradient>
+  </defs>
+
+  <!-- Rounded felt square with thin gold rim -->
+  <rect
+    x="2"
+    y="2"
+    width="60"
+    height="60"
+    rx="14"
+    fill="url(#feltBg)"
+    stroke="url(#goldBorder)"
+    stroke-width="2.5"
+  />
+  <!-- Subtle inner brass hairline -->
+  <rect
+    x="6.5"
+    y="6.5"
+    width="51"
+    height="51"
+    rx="10"
+    fill="none"
+    stroke="#e8c274"
+    stroke-opacity="0.28"
+    stroke-width="1"
+  />
+
+  <!-- Golden Asso di Denari coin / sun -->
+  <circle cx="32" cy="32" r="20.5" fill="url(#coinOuter)" stroke="#78350f" stroke-width="2" />
+  <circle cx="32" cy="32" r="15.2" fill="url(#coinInner)" stroke="#b45309" stroke-width="1.6" />
+
+  <!-- Classic 8-ray Italian Denari sun star -->
+  <path
+    d="M32 18.2 L35 26.8 L43.5 24.4 L37.8 31.4 L45 37 L35.8 37.5 L34.4 45.8 L32 38.2 L29.6 45.8 L28.2 37.5 L19 37 L26.2 31.4 L20.5 24.4 L29 26.8 Z"
+    fill="#b45309"
+  />
+  <circle cx="32" cy="32" r="4.2" fill="#fef3c7" stroke="#92400e" stroke-width="1.2" />
+</svg>
