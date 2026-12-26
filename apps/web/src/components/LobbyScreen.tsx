@@ -43,6 +43,13 @@ interface LobbyScreenProps {
   onLeave: () => void;
 }
 
+const CONNECTION_STATUS_LABELS: Record<LobbyScreenProps['connectionStatus'], string> = {
+  connecting: 'Connessione in corso',
+  connected: 'Connesso',
+  reconnecting: 'Riconnessione in corso',
+  disconnected: 'Disconnesso',
+};
+
 const DIFFICULTY_CYCLE: readonly BotDifficulty[] = ['easy', 'medium', 'hard'];
 
 const DIFFICULTY_BADGE: Record<
@@ -111,6 +118,7 @@ export function LobbyScreen({
 }: LobbyScreenProps) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copyStatusText, setCopyStatusText] = useState('');
 
   const canStart = isHost && room.members.length >= 2 && room.members.length <= 8;
   const canAddBot = isHost && room.members.length < 8;
@@ -121,9 +129,11 @@ export function LobbyScreen({
       await navigator.clipboard.writeText(value);
       if (kind === 'code') {
         setCopiedCode(true);
+        setCopyStatusText('Codice stanza copiato negli appunti.');
         window.setTimeout(() => setCopiedCode(false), 1800);
       } else {
         setCopiedLink(true);
+        setCopyStatusText('Link invito copiato negli appunti.');
         window.setTimeout(() => setCopiedLink(false), 1800);
       }
     } catch {
@@ -135,19 +145,25 @@ export function LobbyScreen({
 
   return (
     <div className="min-h-[100dvh] w-full overflow-y-auto overflow-x-hidden flex flex-col justify-between px-3 sm:px-5 py-2 sm:py-3 max-w-5xl mx-auto">
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {copyStatusText}
+      </div>
+
       {/* Top Bar */}
       <header className="shrink-0 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onLeave}
-          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-xs font-semibold text-amber-100 transition cursor-pointer"
+          aria-label="Esci dalla stanza"
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-xs font-semibold text-amber-100 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
         >
-          <ArrowLeft className="w-3.5 h-3.5" />
+          <ArrowLeft aria-hidden="true" className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Esci</span>
         </button>
 
         <div className="flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 rounded-2xl bg-black/40 border border-amber-300/35 shadow-inner">
           <span
+            aria-hidden="true"
             className={`w-2 h-2 rounded-full shrink-0 ${
               connectionStatus === 'connected'
                 ? 'bg-emerald-400'
@@ -155,9 +171,10 @@ export function LobbyScreen({
                   ? 'bg-amber-400 animate-pulse'
                   : 'bg-rose-400'
             }`}
-            title={connectionStatus}
+            title={CONNECTION_STATUS_LABELS[connectionStatus]}
           />
-          <span className="text-[10px] sm:text-xs font-semibold text-amber-100/70 uppercase tracking-wider">
+          <span className="sr-only">{CONNECTION_STATUS_LABELS[connectionStatus]},</span>
+          <span className="text-[10px] sm:text-xs font-semibold text-amber-100/80 uppercase tracking-wider">
             Stanza
           </span>
           <span className="font-mono text-base sm:text-lg font-black tracking-[0.22em] text-amber-300 pl-0.5">
@@ -168,9 +185,10 @@ export function LobbyScreen({
         <button
           type="button"
           onClick={onOpenRules}
-          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-xs font-semibold text-amber-100 transition cursor-pointer"
+          aria-label="Regole rapide"
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-xs font-semibold text-amber-100 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
         >
-          <BookOpen className="w-3.5 h-3.5 text-amber-300" />
+          <BookOpen aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
           <span className="hidden sm:inline">Regole</span>
         </button>
       </header>
@@ -179,6 +197,8 @@ export function LobbyScreen({
       <AnimatePresence>
         {notice && (
           <motion.div
+            role="status"
+            aria-live="polite"
             initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
@@ -188,10 +208,10 @@ export function LobbyScreen({
             <button
               type="button"
               onClick={onDismissNotice}
-              className="p-1 rounded-lg hover:bg-white/10 text-amber-200/70 hover:text-white transition cursor-pointer"
+              className="p-1 rounded-lg hover:bg-white/10 text-amber-200/80 hover:text-white transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               aria-label="Chiudi avviso"
             >
-              <X className="w-3.5 h-3.5" />
+              <X aria-hidden="true" className="w-3.5 h-3.5" />
             </button>
           </motion.div>
         )}
@@ -210,7 +230,7 @@ export function LobbyScreen({
               <h1 className="font-display text-lg sm:text-2xl font-bold text-amber-50 leading-tight">
                 Sala d&apos;attesa
               </h1>
-              <p className="text-[11px] sm:text-xs text-amber-100/65">
+              <p className="text-[11px] sm:text-xs text-amber-100/80">
                 {isHost
                   ? 'Condividi il codice, aggiungi bot se vuoi e avvia la partita.'
                   : 'Attendi che l’host configuri le regole e avvii la partita.'}
@@ -220,16 +240,17 @@ export function LobbyScreen({
               <button
                 type="button"
                 onClick={() => copyText(room.roomCode, 'code')}
-                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/20 text-[11px] sm:text-xs font-bold text-amber-100 transition cursor-pointer"
+                aria-label={copiedCode ? 'Copiato codice stanza' : 'Copia codice stanza'}
+                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/20 text-[11px] sm:text-xs font-bold text-amber-100 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               >
                 {copiedCode ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-emerald-300" />
+                    <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-300" />
                     Copiato!
                   </>
                 ) : (
                   <>
-                    <Copy className="w-3.5 h-3.5 text-amber-300" />
+                    <Copy aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
                     Copia codice
                   </>
                 )}
@@ -237,16 +258,17 @@ export function LobbyScreen({
               <button
                 type="button"
                 onClick={() => copyText(inviteLink, 'link')}
-                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-800/75 hover:bg-emerald-700/80 border border-amber-300/30 text-[11px] sm:text-xs font-bold text-amber-50 transition cursor-pointer"
+                aria-label={copiedLink ? 'Link copiato' : 'Copia link invito'}
+                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-800/75 hover:bg-emerald-700/80 border border-amber-300/30 text-[11px] sm:text-xs font-bold text-amber-50 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               >
                 {copiedLink ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-emerald-200" />
+                    <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-200" />
                     Link copiato!
                   </>
                 ) : (
                   <>
-                    <Link2 className="w-3.5 h-3.5 text-amber-200" />
+                    <Link2 aria-hidden="true" className="w-3.5 h-3.5 text-amber-200" />
                     Copia link invito
                   </>
                 )}
@@ -257,33 +279,39 @@ export function LobbyScreen({
           {/* Balanced 2-Column Lobby Body */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-5 min-h-0">
             {/* Players List */}
-            <section className="flex flex-col gap-2 min-h-0">
+            <section
+              aria-labelledby="lobby-players-heading"
+              className="flex flex-col gap-2 min-h-0"
+            >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
+                <h2
+                  id="lobby-players-heading"
+                  className="text-[11px] font-bold uppercase tracking-wider text-amber-200/85"
+                >
                   Giocatori al tavolo ({room.members.length}/8)
-                </span>
+                </h2>
                 {isHost && (
                   <button
                     type="button"
                     disabled={!canAddBot}
                     onClick={onAddBot}
-                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
                       canAddBot
                         ? 'bg-amber-400/18 hover:bg-amber-400/28 border-amber-300/45 text-amber-200 cursor-pointer'
-                        : 'bg-black/20 border-white/10 text-amber-100/35 cursor-not-allowed'
+                        : 'bg-black/20 border-white/10 text-amber-100/55 cursor-not-allowed'
                     }`}
                   >
-                    <Plus className="w-3 h-3" />
+                    <Plus aria-hidden="true" className="w-3 h-3" />
                     Aggiungi Bot
                   </button>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
+              <ul className="grid grid-cols-2 gap-1.5 sm:gap-2 list-none p-0 m-0">
                 {room.members.map((member) => {
                   const isMe = member.id === playerId;
                   return (
-                    <div
+                    <li
                       key={member.id}
                       className={`flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl border min-w-0 ${
                         isMe
@@ -296,10 +324,13 @@ export function LobbyScreen({
                       <div className="min-w-0 flex flex-col gap-0.5">
                         <div className="flex items-center gap-1 min-w-0">
                           {member.isHost && (
-                            <Crown className="w-3 h-3 text-amber-300 shrink-0" aria-label="Host" />
+                            <Crown aria-hidden="true" className="w-3 h-3 text-amber-300 shrink-0" />
                           )}
                           {member.isBot && (
-                            <Bot className="w-3 h-3 text-emerald-300 shrink-0" aria-label="Bot" />
+                            <>
+                              <Bot aria-hidden="true" className="w-3 h-3 text-emerald-300 shrink-0" />
+                              <span className="sr-only">Bot</span>
+                            </>
                           )}
                           <span className="text-xs font-bold text-amber-50 truncate">
                             {member.name}
@@ -316,8 +347,9 @@ export function LobbyScreen({
                               <button
                                 type="button"
                                 onClick={() => onSetBotDifficulty(member.id, nextDifficulty(diff))}
+                                aria-label={`Difficoltà ${member.name}: ${badge.label}. Premi per cambiare`}
                                 title="Clicca per cambiare difficoltà del bot"
-                                className={`px-1.5 py-0.5 rounded-md border text-[9px] font-extrabold tracking-wide transition cursor-pointer ${badge.badgeClass}`}
+                                className={`px-1.5 py-0.5 rounded-md border text-[9px] font-extrabold tracking-wide transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${badge.badgeClass}`}
                               >
                                 {badge.label}
                               </button>
@@ -331,13 +363,13 @@ export function LobbyScreen({
                           })()}
                           {!member.isBot && !member.connected && (
                             <span className="inline-flex items-center gap-0.5 text-rose-300">
-                              <WifiOff className="w-2.5 h-2.5" />
+                              <WifiOff aria-hidden="true" className="w-2.5 h-2.5" />
                               Disconnesso
                             </span>
                           )}
                           {!member.isBot && member.connected && !member.isHost && !isMe && (
-                            <span className="inline-flex items-center gap-0.5 text-emerald-300/80">
-                              <Wifi className="w-2.5 h-2.5" />
+                            <span className="inline-flex items-center gap-0.5 text-emerald-300/90">
+                              <Wifi aria-hidden="true" className="w-2.5 h-2.5" />
                               Pronto
                             </span>
                           )}
@@ -348,38 +380,44 @@ export function LobbyScreen({
                         <button
                           type="button"
                           onClick={() => onRemoveBot(member.id)}
-                          className="p-1 rounded-lg text-rose-300/75 hover:text-rose-200 hover:bg-rose-500/15 transition shrink-0 cursor-pointer"
+                          className="p-1 rounded-lg text-rose-300/85 hover:text-rose-200 hover:bg-rose-500/15 transition shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                           title={`Rimuovi ${member.name}`}
                           aria-label={`Rimuovi ${member.name}`}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
                         </button>
                       )}
                       {isHost && !member.isBot && !member.connected && !isMe && (
                         <button
                           type="button"
                           onClick={() => onRemoveDisconnected(member.id)}
-                          className="p-1 rounded-lg text-rose-300/75 hover:text-rose-200 hover:bg-rose-500/15 transition shrink-0 cursor-pointer"
+                          className="p-1 rounded-lg text-rose-300/85 hover:text-rose-200 hover:bg-rose-500/15 transition shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                           title={`Rimuovi ${member.name}`}
                           aria-label={`Rimuovi ${member.name}`}
                         >
-                          <X className="w-3.5 h-3.5" />
+                          <X aria-hidden="true" className="w-3.5 h-3.5" />
                         </button>
                       )}
-                    </div>
+                    </li>
                   );
                 })}
-              </div>
+              </ul>
             </section>
 
             {/* Rules Configuration (editable for Host, read-only for Guests) */}
-            <section className="flex flex-col gap-2 sm:gap-2.5">
+            <section
+              aria-labelledby="lobby-rules-heading"
+              className="flex flex-col gap-2 sm:gap-2.5"
+            >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
+                <h2
+                  id="lobby-rules-heading"
+                  className="text-[11px] font-bold uppercase tracking-wider text-amber-200/85"
+                >
                   Regole della partita
-                </span>
+                </h2>
                 {!isHost && (
-                  <span className="text-[10px] font-semibold text-amber-100/50">
+                  <span className="text-[10px] font-semibold text-amber-100/75">
                     Solo lettura
                   </span>
                 )}
@@ -389,37 +427,52 @@ export function LobbyScreen({
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-semibold text-amber-100/80">Vite</span>
-                    <span className="font-extrabold text-amber-300 tabular-nums">
+                    <label htmlFor="lobby-initial-lives" className="font-semibold text-amber-100/85">
+                      Vite
+                    </label>
+                    <span
+                      aria-hidden="true"
+                      className="font-extrabold text-amber-300 tabular-nums"
+                    >
                       {settings.initialLives}
                     </span>
                   </div>
                   <input
+                    id="lobby-initial-lives"
                     type="range"
                     min={1}
                     max={15}
                     disabled={!isHost}
                     value={settings.initialLives}
+                    aria-valuetext={`${settings.initialLives} ${settings.initialLives === 1 ? 'vita' : 'vite'}`}
                     onChange={(e) => onUpdateSettings({ initialLives: Number(e.target.value) })}
-                    className={`w-full accent-amber-400 ${isHost ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'}`}
+                    className={`w-full rounded accent-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${isHost ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'}`}
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <span className="block text-[11px] font-semibold text-amber-100/80">
+                  <span
+                    id="lobby-bot-diff-label"
+                    className="block text-[11px] font-semibold text-amber-100/85"
+                  >
                     Default nuovi Bot
                   </span>
-                  <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-black/30 border border-amber-100/12">
+                  <div
+                    role="group"
+                    aria-labelledby="lobby-bot-diff-label"
+                    className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-black/30 border border-amber-100/12"
+                  >
                     {DIFFICULTY_OPTIONS.map((opt) => (
                       <button
                         key={opt.value}
                         type="button"
                         disabled={!isHost}
+                        aria-pressed={settings.botDifficulty === opt.value}
                         onClick={() => onUpdateSettings({ botDifficulty: opt.value })}
-                        className={`py-1 rounded-md text-[10px] font-bold transition ${
+                        className={`py-1 rounded-md text-[10px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
                           settings.botDifficulty === opt.value
                             ? 'bg-emerald-700/90 text-amber-50 border border-amber-300/35'
-                            : 'text-amber-100/65'
+                            : 'text-amber-100/80'
                         } ${isHost ? 'cursor-pointer hover:text-amber-50' : 'cursor-not-allowed opacity-85'}`}
                       >
                         {opt.label}
@@ -432,43 +485,62 @@ export function LobbyScreen({
               {/* End Mode */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-amber-100/80">
+                  <span
+                    id="lobby-end-mode-label"
+                    className="text-[11px] font-semibold text-amber-100/85"
+                  >
                     Fine partita
                   </span>
                   {settings.endMode === 'fixed_cycles' && (
                     <div className="flex items-center gap-1">
-                      <span className="text-[10px] font-bold uppercase text-amber-200/70">
+                      <span
+                        id="lobby-cycles-label"
+                        className="text-[10px] font-bold uppercase text-amber-200/80"
+                      >
                         Giri:
                       </span>
-                      {[1, 2, 3, 4].map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          disabled={!isHost}
-                          onClick={() => onUpdateSettings({ fixedCyclesCount: c })}
-                          className={`w-5 h-5 rounded text-[10px] font-bold transition ${
-                            settings.fixedCyclesCount === c
-                              ? 'bg-amber-400 text-amber-950'
-                              : 'bg-black/30 text-amber-100/70 border border-amber-100/12'
-                          } ${isHost ? 'cursor-pointer' : 'cursor-not-allowed opacity-80'}`}
-                        >
-                          {c}
-                        </button>
-                      ))}
+                      <div
+                        role="group"
+                        aria-labelledby="lobby-cycles-label"
+                        className="flex items-center gap-1"
+                      >
+                        {[1, 2, 3, 4].map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            disabled={!isHost}
+                            aria-pressed={settings.fixedCyclesCount === c}
+                            aria-label={`${c} ${c === 1 ? 'giro' : 'giri'}`}
+                            onClick={() => onUpdateSettings({ fixedCyclesCount: c })}
+                            className={`w-5 h-5 rounded text-[10px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                              settings.fixedCyclesCount === c
+                                ? 'bg-amber-400 text-amber-950'
+                                : 'bg-black/30 text-amber-100/80 border border-amber-100/12'
+                            } ${isHost ? 'cursor-pointer' : 'cursor-not-allowed opacity-80'}`}
+                          >
+                            {c}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
-                <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-black/30 border border-amber-100/12">
+                <div
+                  role="group"
+                  aria-labelledby="lobby-end-mode-label"
+                  className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-black/30 border border-amber-100/12"
+                >
                   {END_MODE_OPTIONS.map((mode) => (
                     <button
                       key={mode.value}
                       type="button"
                       disabled={!isHost}
+                      aria-pressed={settings.endMode === mode.value}
                       onClick={() => onUpdateSettings({ endMode: mode.value })}
-                      className={`py-1.5 px-1 rounded-md text-[10px] sm:text-[11px] font-bold leading-tight transition ${
+                      className={`py-1.5 px-1 rounded-md text-[10px] sm:text-[11px] font-bold leading-tight transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
                         settings.endMode === mode.value
                           ? 'bg-gradient-to-b from-amber-300/95 to-amber-500/90 text-amber-950 shadow'
-                          : 'text-amber-100/65'
+                          : 'text-amber-100/80'
                       } ${isHost ? 'cursor-pointer hover:text-amber-50' : 'cursor-not-allowed opacity-85'}`}
                     >
                       {mode.label}
@@ -480,21 +552,29 @@ export function LobbyScreen({
               {/* Turn Timer & Trick Pause */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="space-y-1">
-                  <span className="flex items-center gap-1 text-[11px] font-semibold text-amber-100/80">
-                    <Clock className="w-3 h-3 text-amber-300" />
+                  <span
+                    id="lobby-turn-timer-label"
+                    className="flex items-center gap-1 text-[11px] font-semibold text-amber-100/85"
+                  >
+                    <Clock aria-hidden="true" className="w-3 h-3 text-amber-300" />
                     Timer per turno
                   </span>
-                  <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-lg bg-black/30 border border-amber-100/12">
+                  <div
+                    role="group"
+                    aria-labelledby="lobby-turn-timer-label"
+                    className="grid grid-cols-4 gap-0.5 p-0.5 rounded-lg bg-black/30 border border-amber-100/12"
+                  >
                     {TURN_TIMER_OPTIONS.map((opt) => (
                       <button
                         key={String(opt.value)}
                         type="button"
                         disabled={!isHost}
+                        aria-pressed={settings.turnTimerSeconds === opt.value}
                         onClick={() => onUpdateSettings({ turnTimerSeconds: opt.value })}
-                        className={`py-1 rounded-md text-[10px] font-bold transition ${
+                        className={`py-1 rounded-md text-[10px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
                           settings.turnTimerSeconds === opt.value
                             ? 'bg-amber-400 text-amber-950 shadow'
-                            : 'text-amber-100/65'
+                            : 'text-amber-100/80'
                         } ${isHost ? 'cursor-pointer hover:text-amber-50' : 'cursor-not-allowed opacity-85'}`}
                       >
                         {opt.label}
@@ -504,20 +584,28 @@ export function LobbyScreen({
                 </div>
 
                 <div className="space-y-1">
-                  <span className="block text-[11px] font-semibold text-amber-100/80">
+                  <span
+                    id="lobby-trick-pause-label"
+                    className="block text-[11px] font-semibold text-amber-100/85"
+                  >
                     Pausa fine mano
                   </span>
-                  <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-black/30 border border-amber-100/12">
+                  <div
+                    role="group"
+                    aria-labelledby="lobby-trick-pause-label"
+                    className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-black/30 border border-amber-100/12"
+                  >
                     {TRICK_PAUSE_OPTIONS.map((opt) => (
                       <button
                         key={opt.value}
                         type="button"
                         disabled={!isHost}
+                        aria-pressed={settings.trickPauseMode === opt.value}
                         onClick={() => onUpdateSettings({ trickPauseMode: opt.value })}
-                        className={`py-1 px-1 rounded-md text-[10px] font-bold leading-tight transition ${
+                        className={`py-1 px-1 rounded-md text-[10px] font-bold leading-tight transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
                           settings.trickPauseMode === opt.value
                             ? 'bg-emerald-700/90 text-amber-50 border border-amber-300/35'
-                            : 'text-amber-100/65'
+                            : 'text-amber-100/80'
                         } ${isHost ? 'cursor-pointer hover:text-amber-50' : 'cursor-not-allowed opacity-85'}`}
                       >
                         {opt.label}
@@ -537,23 +625,23 @@ export function LobbyScreen({
                   type="button"
                   disabled={!canStart}
                   onClick={onStartGame}
-                  className={`w-full flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl font-extrabold text-sm sm:text-base transition ${
+                  className={`w-full flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl font-extrabold text-sm sm:text-base transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e1e18] ${
                     canStart
                       ? 'bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 shadow-[0_8px_24px_rgba(217,154,36,0.34)] cursor-pointer'
-                      : 'bg-black/30 border border-white/10 text-amber-100/40 cursor-not-allowed'
+                      : 'bg-black/30 border border-white/10 text-amber-100/55 cursor-not-allowed'
                   }`}
                 >
-                  <Play className="w-4 h-4 fill-current" />
+                  <Play aria-hidden="true" className="w-4 h-4 fill-current" />
                   Avvia Partita
                 </button>
                 {room.members.length < 2 && (
-                  <p className="text-[11px] font-medium text-amber-200/75 whitespace-nowrap shrink-0">
+                  <p className="text-[11px] font-medium text-amber-200/85 whitespace-nowrap shrink-0">
                     Servono almeno 2 giocatori (o bot).
                   </p>
                 )}
               </div>
             ) : (
-              <div className="w-full py-2.5 rounded-xl bg-black/25 border border-amber-200/12 text-center text-xs font-semibold text-amber-100/75">
+              <div className="w-full py-2.5 rounded-xl bg-black/25 border border-amber-200/12 text-center text-xs font-semibold text-amber-100/80">
                 In attesa che l&apos;host avvii la partita…
               </div>
             )}

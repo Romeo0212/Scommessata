@@ -24,6 +24,16 @@
       radial-gradient(circle at 50% 0%, rgba(24, 62, 46, 0.42) 0%, transparent 56%),
       linear-gradient(180deg, #101d16 0%, #0b1410 55%, #090e0b 100%);
   }
+
+  button:focus-visible,
+  [role='tab']:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  a:focus-visible {
+    outline: 2px solid #fbbf24;
+    outline-offset: 2px;
+  }
 }
 
 .font-display {
@@ -204,4 +214,15 @@
       transparent 1px,
       transparent 8px
     );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -1,6 +1,8 @@
+import { useRef } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowRight, Check, CheckCircle2, EyeOff, Skull } from 'lucide-react';
 import type { RoundSummary } from '@scommessata/engine';
+import { useDialogAccessibility } from '../hooks/useDialogAccessibility';
 import { CountdownRing, type TimerWindow } from './CountdownRing';
 
 export interface OnlineRoundReadyMeta {
@@ -25,23 +27,34 @@ export function RoundSummaryModal({
   onContinue,
   onlineReady,
 }: RoundSummaryModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(dialogRef);
+
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-sm">
       <motion.div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="round-summary-modal-title"
+        tabIndex={-1}
         initial={{ opacity: 0, scale: 0.94, y: 18 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="parlor-panel w-full max-w-lg rounded-2xl text-amber-50 overflow-hidden"
+        className="parlor-panel w-full max-w-lg rounded-2xl text-amber-50 overflow-hidden outline-none"
       >
         <div className="px-3.5 py-3 sm:px-5 sm:py-4 border-b border-white/10 flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-widest text-amber-300/80">
+            <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-widest text-amber-300/85">
               Giro {summary.cycleNumber} · Manche {summary.roundNumber}
             </p>
-            <h2 className="font-display text-base sm:text-lg font-bold text-amber-50 flex items-center gap-2 mt-0.5">
+            <h2
+              id="round-summary-modal-title"
+              className="font-display text-base sm:text-lg font-bold text-amber-50 flex items-center gap-2 mt-0.5"
+            >
               Riepilogo fine manche
               {summary.isBlindRound && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/20 text-sky-200 border border-sky-400/30 shrink-0">
-                  <EyeOff className="w-3 h-3" />
+                  <EyeOff aria-hidden="true" className="w-3 h-3" />
                   Cieca
                 </span>
               )}
@@ -56,24 +69,39 @@ export function RoundSummaryModal({
           <div className="-mx-2 sm:-mx-3">
             <table className="w-full text-xs sm:text-sm border-separate border-spacing-0 table-auto">
               <thead>
-                <tr className="text-[10px] sm:text-[11px] uppercase tracking-wider text-amber-100/55">
-                  <th className="text-left pb-2 sm:pb-2.5 pl-2.5 sm:pl-3 pr-1.5 sm:pr-3 font-semibold border-b border-white/10">
-                    <span className="sm:hidden">Gioc.</span>
-                    <span className="hidden sm:inline">Giocatore</span>
+                <tr className="text-[10px] sm:text-[11px] uppercase tracking-wider text-amber-100/75">
+                  <th
+                    scope="col"
+                    className="text-left pb-2 sm:pb-2.5 pl-2.5 sm:pl-3 pr-1.5 sm:pr-3 font-semibold border-b border-white/10"
+                  >
+                    <span className="sm:hidden" aria-hidden="true">Gioc.</span>
+                    <span className="sr-only sm:not-sr-only">Giocatore</span>
                   </th>
-                  <th className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold border-b border-white/10">
-                    <span className="sm:hidden">Dich.</span>
-                    <span className="hidden sm:inline">Scommessa</span>
+                  <th
+                    scope="col"
+                    className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold border-b border-white/10"
+                  >
+                    <span className="sm:hidden" aria-hidden="true">Dich.</span>
+                    <span className="sr-only sm:not-sr-only">Scommessa</span>
                   </th>
-                  <th className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold border-b border-white/10">
+                  <th
+                    scope="col"
+                    className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold border-b border-white/10"
+                  >
                     Mani
                   </th>
-                  <th className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold border-b border-white/10">
+                  <th
+                    scope="col"
+                    className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold border-b border-white/10"
+                  >
                     Scarto
                   </th>
-                  <th className="text-right pb-2 sm:pb-2.5 pl-1.5 sm:pl-3 pr-2.5 sm:pr-3 font-semibold border-b border-white/10">
-                    <span className="sm:hidden text-rose-300" aria-label="Vite">♥</span>
-                    <span className="hidden sm:inline">Vite</span>
+                  <th
+                    scope="col"
+                    className="text-right pb-2 sm:pb-2.5 pl-1.5 sm:pl-3 pr-2.5 sm:pr-3 font-semibold border-b border-white/10"
+                  >
+                    <span className="sm:hidden text-rose-300" aria-hidden="true">♥</span>
+                    <span className="sr-only sm:not-sr-only">Vite</span>
                   </th>
                 </tr>
               </thead>
@@ -98,12 +126,19 @@ export function RoundSummaryModal({
                             {row.name}
                           </span>
                           {exact && (
-                            <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
+                            <>
+                              <CheckCircle2
+                                aria-hidden="true"
+                                className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0"
+                              />
+                              <span className="sr-only">scommessa esatta</span>
+                            </>
                           )}
                           {row.eliminatedNow && (
                             <span className="inline-flex items-center gap-0.5 px-1 sm:px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 text-[9px] sm:text-[10px] font-bold shrink-0">
-                              <Skull className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
-                              KO
+                              <Skull aria-hidden="true" className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                              <span aria-hidden="true">KO</span>
+                              <span className="sr-only">Eliminato</span>
                             </span>
                           )}
                         </span>
@@ -157,7 +192,7 @@ export function RoundSummaryModal({
                 type="button"
                 disabled={onlineReady.hasClickedReady}
                 onClick={onContinue}
-                className={`flex-1 flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl font-extrabold text-sm shadow-lg transition ${
+                className={`flex-1 flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl font-extrabold text-sm shadow-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e1e18] ${
                   onlineReady.hasClickedReady
                     ? 'bg-emerald-800/60 border border-emerald-400/35 text-emerald-100 cursor-default'
                     : 'bg-amber-400 hover:bg-amber-300 text-amber-950 cursor-pointer'
@@ -165,13 +200,13 @@ export function RoundSummaryModal({
               >
                 {onlineReady.hasClickedReady ? (
                   <>
-                    <Check className="w-4 h-4 text-emerald-300" />
+                    <Check aria-hidden="true" className="w-4 h-4 text-emerald-300" />
                     Pronto · In attesa ({onlineReady.readyCount}/{onlineReady.requiredCount})
                   </>
                 ) : (
                   <>
                     Pronto ({onlineReady.readyCount}/{onlineReady.requiredCount})
-                    <ArrowRight className="w-4 h-4" />
+                    <ArrowRight aria-hidden="true" className="w-4 h-4" />
                   </>
                 )}
               </button>
@@ -180,10 +215,10 @@ export function RoundSummaryModal({
             <button
               type="button"
               onClick={onContinue}
-              className="mt-4 sm:mt-5 w-full flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 font-extrabold text-sm shadow-lg transition cursor-pointer"
+              className="mt-4 sm:mt-5 w-full flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 font-extrabold text-sm shadow-lg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e1e18]"
             >
               Continua
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight aria-hidden="true" className="w-4 h-4" />
             </button>
           )}
         </div>

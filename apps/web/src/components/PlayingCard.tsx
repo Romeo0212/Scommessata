@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type Ref } from 'react';
 import { motion } from 'framer-motion';
 import { isAceOfDenari, type AceChoice, type Card } from '@scommessata/engine';
 import {
@@ -123,7 +123,8 @@ function CardFaceContent({ card, size }: { card: Card; size: CardSize }) {
     return (
       <img
         src={src}
-        alt={`${VALUE_LABELS[card.value]} di ${meta.label}`}
+        alt=""
+        aria-hidden="true"
         onError={() => setImgFailed(true)}
         draggable={false}
         className="w-full h-full object-cover rounded-[inherit] select-none"
@@ -133,6 +134,7 @@ function CardFaceContent({ card, size }: { card: Card; size: CardSize }) {
 
   return (
     <div
+      aria-hidden="true"
       className={`relative w-full h-full rounded-[inherit] parchment-card flex flex-col justify-between ${s.pad} select-none border ${
         aceDenari ? 'border-amber-500/95' : 'border-stone-400/80'
       }`}
@@ -196,7 +198,8 @@ function CardBackContent({ compact = false }: { compact?: boolean }) {
     return (
       <img
         src={src}
-        alt="Dorso carta"
+        alt=""
+        aria-hidden="true"
         onError={() => setImgFailed(true)}
         draggable={false}
         className="w-full h-full object-cover rounded-[inherit] select-none"
@@ -206,6 +209,7 @@ function CardBackContent({ compact = false }: { compact?: boolean }) {
 
   return (
     <div
+      aria-hidden="true"
       className={`relative w-full h-full rounded-[inherit] card-back-pattern border border-amber-300/60 flex items-center justify-center select-none ${
         compact ? 'p-[2px]' : 'p-1'
       }`}
@@ -232,6 +236,11 @@ export interface PlayingCardProps {
   selected?: boolean;
   interactive?: boolean;
   disabled?: boolean;
+  /** Hide purely decorative mini card backs from assistive technologies. */
+  decorative?: boolean;
+  ariaLabel?: string;
+  ariaExpanded?: boolean;
+  buttonRef?: Ref<HTMLButtonElement>;
   className?: string;
   onClick?: () => void;
 }
@@ -246,6 +255,10 @@ export function PlayingCard({
   selected = false,
   interactive = false,
   disabled = false,
+  decorative = false,
+  ariaLabel,
+  ariaExpanded,
+  buttonRef,
   className = '',
   onClick,
 }: PlayingCardProps) {
@@ -269,9 +282,9 @@ export function PlayingCard({
 
   const interactiveClass =
     interactive && !disabled
-      ? 'cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300'
+      ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0c1b15]'
       : disabled
-        ? 'opacity-70 cursor-not-allowed'
+        ? 'cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400'
         : '';
 
   const cardInner =
@@ -300,32 +313,50 @@ export function PlayingCard({
   const badges = (
     <>
       {isSpecialAce && aceChoice === 'HIGH' && !showBack && (
-        <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-20 px-1.5 py-0.5 rounded-full text-[9px] font-black tracking-wider bg-amber-400 text-amber-950 shadow-md border border-amber-200">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-20 px-1.5 py-0.5 rounded-full text-[9px] font-black tracking-wider bg-amber-400 text-amber-950 shadow-md border border-amber-200"
+        >
           MAX
         </span>
       )}
       {isSpecialAce && aceChoice === 'LOW' && !showBack && (
-        <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-20 px-1.5 py-0.5 rounded-full text-[9px] font-black tracking-wider bg-slate-800 text-slate-200 shadow-md border border-slate-500">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-20 px-1.5 py-0.5 rounded-full text-[9px] font-black tracking-wider bg-slate-800 text-slate-200 shadow-md border border-slate-500"
+        >
           MIN
         </span>
       )}
       {isSpecialAce && aceChoice === 'LOW' && !showBack && (
-        <div className="pointer-events-none absolute inset-0 rounded-[inherit] bg-slate-950/35 mix-blend-multiply" />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-[inherit] bg-slate-950/35 mix-blend-multiply"
+        />
       )}
     </>
   );
 
+  const baseCardName =
+    showBack || !card ? 'Carta coperta' : `${VALUE_LABELS[card.value]} di ${SUIT_META[card.suit].label}`;
+
   if (onClick) {
+    const buttonAriaLabel =
+      ariaLabel ??
+      (showBack || !card
+        ? 'Carta coperta'
+        : interactive && !disabled
+          ? `Gioca ${baseCardName}`
+          : baseCardName);
+
     return (
       <button
+        ref={buttonRef}
         type="button"
         onClick={onClick}
         disabled={disabled}
-        aria-label={
-          showBack || !card
-            ? 'Carta coperta'
-            : `${VALUE_LABELS[card.value]} di ${SUIT_META[card.suit].label}`
-        }
+        aria-label={buttonAriaLabel}
+        aria-expanded={ariaExpanded}
         className={`relative block shrink-0 ${sizeClass} ${aceEffectClass || ringClass} ${interactiveClass} transition-transform ${className}`}
       >
         {cardInner}
@@ -334,8 +365,21 @@ export function PlayingCard({
     );
   }
 
+  const staticAriaLabel =
+    ariaLabel ??
+    (showBack || !card
+      ? 'Carta coperta'
+      : isSpecialAce && aceChoice === 'HIGH'
+        ? `${baseCardName}, valore massimo`
+        : isSpecialAce && aceChoice === 'LOW'
+          ? `${baseCardName}, valore minimo`
+          : baseCardName);
+
   return (
     <div
+      role={decorative ? undefined : 'img'}
+      aria-label={decorative ? undefined : staticAriaLabel}
+      aria-hidden={decorative ? true : undefined}
       className={`relative shrink-0 ${sizeClass} ${aceEffectClass || ringClass} ${className}`}
     >
       {cardInner}

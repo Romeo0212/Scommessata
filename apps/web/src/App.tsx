@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence } from 'framer-motion';
+import { AnimatePresence, MotionConfig } from 'framer-motion';
 import {
   isValidRoomCode,
   normalizeRoomCode,
@@ -101,13 +101,14 @@ export function App() {
     (online.connectionStatus === 'connecting' || online.connectionStatus === 'reconnecting');
 
   return (
-    <div
-      className={
-        isPlaying
-          ? 'h-[100dvh] w-full overflow-hidden text-amber-50'
-          : 'min-h-[100dvh] w-full overflow-x-hidden text-amber-50'
-      }
-    >
+    <MotionConfig reducedMotion="user">
+      <div
+        className={
+          isPlaying
+            ? 'h-[100dvh] w-full overflow-hidden text-amber-50'
+            : 'min-h-[100dvh] w-full overflow-x-hidden text-amber-50'
+        }
+      >
       {!isOnlineLobby && !isOnlinePlaying && !isOfflinePlaying && (
         <SetupScreen
           initialPreferences={preferences}
@@ -261,6 +262,7 @@ export function App() {
       <AnimatePresence>
         {showRules && <RulesModal onClose={() => setShowRules(false)} />}
       </AnimatePresence>
-    </div>
+      </div>
+    </MotionConfig>
   );
 }

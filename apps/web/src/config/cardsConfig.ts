@@ -43,7 +43,7 @@ export const SUIT_META: Record<Suit, SuitMeta> = {
   DENARI: {
     label: 'Denari',
     shortLabel: 'D',
-    primaryColor: '#b45309',
+    primaryColor: '#92400e',
     secondaryColor: '#f59e0b',
     bgTint: 'rgba(245, 158, 11, 0.14)',
     rankOrder: '1° (più forte)',

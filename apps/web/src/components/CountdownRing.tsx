@@ -128,8 +128,9 @@ export function CountdownRing({
 
   return (
     <div
+      role="img"
       title={title}
-      aria-label={`${title}: ${seconds} secondi`}
+      aria-label={`${title}: ${seconds} ${seconds === 1 ? 'secondo' : 'secondi'}`}
       style={{ width: cfg.box, height: cfg.box }}
       className={`relative inline-flex items-center justify-center rounded-full bg-[#091812]/90 shrink-0 select-none ${
         isUrgent ? 'animate-pulse' : ''
@@ -139,6 +140,8 @@ export function CountdownRing({
         width={cfg.box}
         height={cfg.box}
         viewBox={`0 0 ${cfg.box} ${cfg.box}`}
+        aria-hidden="true"
+        focusable="false"
         className={`-rotate-90 ${styles.glow}`}
       >
         <circle
@@ -163,6 +166,7 @@ export function CountdownRing({
         />
       </svg>
       <span
+        aria-hidden="true"
         className={`absolute inset-0 flex items-center justify-center font-extrabold tabular-nums leading-none ${cfg.textClass} ${styles.text}`}
       >
         {seconds}s

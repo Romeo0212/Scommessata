@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   ArrowLeft,
   ArrowRight,
@@ -141,14 +141,23 @@ function getClockwiseFirstActiveId(view: PlayerView): string | null {
 }
 
 function ThinkingDots() {
+  const shouldReduceMotion = useReducedMotion();
   return (
-    <span className="inline-flex items-center justify-center gap-1" aria-label="Sta pensando">
+    <span className="inline-flex items-center justify-center gap-1" aria-hidden="true">
       {[0, 1, 2].map((i) => (
         <motion.span
           key={i}
           className="block w-1 h-1 rounded-full bg-amber-300"
-          animate={{ opacity: [0.3, 1, 0.3], scale: [0.75, 1.15, 0.75] }}
-          transition={{ duration: 1.05, repeat: Infinity, ease: 'easeInOut', delay: i * 0.18 }}
+          animate={
+            shouldReduceMotion
+              ? { opacity: 0.85, scale: 1 }
+              : { opacity: [0.3, 1, 0.3], scale: [0.75, 1.15, 0.75] }
+          }
+          transition={
+            shouldReduceMotion
+              ? { duration: 0 }
+              : { duration: 1.05, repeat: Infinity, ease: 'easeInOut', delay: i * 0.18 }
+          }
         />
       ))}
     </span>
@@ -215,7 +224,8 @@ function OpponentSeat({
           title="Mazziere"
           className="absolute -top-2 right-0.5 sm:-right-2 z-10 w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-gradient-to-b from-amber-200 to-amber-500 text-amber-950 font-black text-[9px] sm:text-[10px] flex items-center justify-center shadow border border-amber-100"
         >
-          M
+          <span aria-hidden="true">M</span>
+          <span className="sr-only">Mazziere</span>
         </span>
       )}
 
@@ -225,14 +235,18 @@ function OpponentSeat({
           title="Primo di mano"
           className="absolute -top-2 left-0.5 sm:-left-2 z-10 px-1 h-4 sm:h-5 rounded-full bg-emerald-700 text-amber-100 font-extrabold text-[8px] sm:text-[9px] flex items-center justify-center shadow border border-amber-200/40"
         >
-          1°
+          <span aria-hidden="true">1°</span>
+          <span className="sr-only">Primo di mano</span>
         </span>
       )}
 
       {/* Name */}
       <p className="w-full text-center text-[10px] sm:text-xs font-bold text-amber-50 truncate leading-tight flex items-center justify-center gap-0.5">
         {isOnline && player.isBot && (
-          <Bot className="w-2.5 h-2.5 text-emerald-300 shrink-0" aria-label="Bot" />
+          <>
+            <Bot aria-hidden="true" className="w-2.5 h-2.5 text-emerald-300 shrink-0" />
+            <span className="sr-only">Bot</span>
+          </>
         )}
         <span className="truncate">{player.name}</span>
       </p>
@@ -241,7 +255,7 @@ function OpponentSeat({
       {isDisconnected && !player.eliminated && (
         <div className="flex flex-col items-center gap-0.5">
           <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[8px] sm:text-[9px] font-bold leading-tight">
-            <WifiOff className="w-2.5 h-2.5 shrink-0" />
+            <WifiOff aria-hidden="true" className="w-2.5 h-2.5 shrink-0" />
             Disconnesso
           </span>
           {canReplaceWithBot && onReplaceWithBot && (
@@ -251,8 +265,9 @@ function OpponentSeat({
                 e.stopPropagation();
                 onReplaceWithBot();
               }}
+              aria-label={`Sostituisci ${player.name} disconnesso con un bot`}
               title="Sostituisci disconnesso con un bot"
-              className="px-1.5 py-[1px] rounded-full bg-amber-400/90 hover:bg-amber-300 text-amber-950 font-extrabold text-[8px] sm:text-[9px] leading-tight shadow transition cursor-pointer"
+              className="px-1.5 py-[1px] rounded-full bg-amber-400/90 hover:bg-amber-300 text-amber-950 font-extrabold text-[8px] sm:text-[9px] leading-tight shadow transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
             >
               → Bot
             </button>
@@ -264,18 +279,23 @@ function OpponentSeat({
       <div className="flex items-center justify-center gap-1 sm:gap-1.5 text-[9px] sm:text-[11px] font-bold leading-none">
         {player.eliminated ? (
           <span className="inline-flex items-center gap-0.5 text-rose-300">
-            <Skull className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
-            KO
+            <Skull aria-hidden="true" className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+            <span aria-hidden="true">KO</span>
+            <span className="sr-only">Eliminato</span>
           </span>
         ) : (
           <>
             <span className="inline-flex items-center gap-0.5 text-rose-300 tabular-nums">
-              <Heart className="w-2.5 h-2.5 sm:w-3 sm:h-3 fill-current" />
+              <Heart aria-hidden="true" className="w-2.5 h-2.5 sm:w-3 sm:h-3 fill-current" />
               {player.lives}
+              <span className="sr-only"> {player.lives === 1 ? 'vita' : 'vite'}</span>
             </span>
-            <span className="text-amber-100/25">|</span>
+            <span aria-hidden="true" className="text-amber-100/25">|</span>
             <span className="text-amber-200 tabular-nums" title="Mani / Scommessa">
-              {player.tricksWon}/{player.bid ?? '–'}
+              <span aria-hidden="true">{player.tricksWon}/{player.bid ?? '–'}</span>
+              <span className="sr-only">
+                Mani vinte {player.tricksWon}, scommessa {player.bid ?? 'nessuna'}
+              </span>
             </span>
           </>
         )}
@@ -285,7 +305,7 @@ function OpponentSeat({
       {isActiveTurn && player.isBot && !player.eliminated && (
         <div className="inline-flex items-center justify-center gap-1.5 px-2 py-1 rounded-full bg-amber-400/15 border border-amber-300/35">
           <ThinkingDots />
-          <span className="hidden sm:inline text-[9px] font-semibold text-amber-200 leading-none">
+          <span className="sr-only sm:not-sr-only text-[9px] font-semibold text-amber-200 leading-none">
             Pensa…
           </span>
         </div>
@@ -307,23 +327,31 @@ function OpponentSeat({
       {/* Cards preview */}
       {!player.eliminated && player.cardCount > 0 && (
         <div className="flex items-center justify-center -space-x-2.5 sm:-space-x-2 pt-0.5">
-          {showOpenCards
-            ? player.visibleHand.slice(0, miniCardLimit).map((card, i) => (
-                <PlayingCard
-                  key={card ? card.id : `hidden_${player.id}_${i}`}
-                  card={card}
-                  faceDown={card === null}
-                  size={isBlindRound ? 'opp-blind' : 'opp-mini'}
-                />
-              ))
-            : Array.from({ length: miniCardLimit }, (_, i) => (
+          {showOpenCards ? (
+            player.visibleHand.slice(0, miniCardLimit).map((card, i) => (
+              <PlayingCard
+                key={card ? card.id : `hidden_${player.id}_${i}`}
+                card={card}
+                faceDown={card === null}
+                size={isBlindRound ? 'opp-blind' : 'opp-mini'}
+              />
+            ))
+          ) : (
+            <>
+              <span className="sr-only">
+                {player.cardCount} {player.cardCount === 1 ? 'carta coperta' : 'carte coperte'}
+              </span>
+              {Array.from({ length: miniCardLimit }, (_, i) => (
                 <PlayingCard
                   key={`back_${player.id}_${i}`}
                   card={null}
                   faceDown
+                  decorative
                   size="opp-mini"
                 />
               ))}
+            </>
+          )}
         </div>
       )}
     </div>
@@ -410,6 +438,14 @@ export function GameTable({
   onExit,
 }: GameTableProps) {
   const [selectedAceCardId, setSelectedAceCardId] = useState<CardId | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const aceCardButtonRef = useRef<HTMLButtonElement | null>(null);
+  const aceHighButtonRef = useRef<HTMLButtonElement | null>(null);
+  const lastPhaseKeyRef = useRef('');
+  const lastBlindRoundRef = useRef<number | null>(null);
+  const lastNoticeIdRef = useRef<string | null>(null);
+  const lastSkipToastRef = useRef<string | null>(null);
+  const prevConnStatusRef = useRef<OnlineTableMeta['connectionStatus'] | null>(null);
   const isMobile = useIsMobileViewport();
 
   const humanPlayer = view.players.find((p) => p.id === humanId)!;
@@ -467,7 +503,126 @@ export function GameTable({
     }
   }, [isHumanPlaying, view.trickNumber, view.roundNumber]);
 
+  // Focus first Ace option when inline picker opens
+  useEffect(() => {
+    if (selectedAceCardId && isHumanPlaying) {
+      const rafId = window.requestAnimationFrame(() => {
+        aceHighButtonRef.current?.focus({ preventScroll: true });
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+    return undefined;
+  }, [selectedAceCardId, isHumanPlaying]);
+
   const canAdvanceTrickManually = !online || (online.trickPauseMode === 'host' && online.isHost);
+
+  // Concise, non-noisy polite screen reader announcements for key table events
+  useEffect(() => {
+    const phaseKey = `${view.cycleNumber}:${view.roundNumber}:${view.trickNumber}:${view.phase}:${view.turnPlayerId ?? ''}:${view.blindAcePlayerId ?? ''}:${view.trickWinnerId ?? ''}`;
+    if (lastPhaseKeyRef.current === phaseKey) return;
+    lastPhaseKeyRef.current = phaseKey;
+
+    let msg = '';
+    const blindIntroNeeded =
+      view.isBlindRound && lastBlindRoundRef.current !== view.roundNumber;
+
+    if (view.phase === 'DEALING' && blindIntroNeeded) {
+      lastBlindRoundRef.current = view.roundNumber;
+      msg = `Manche ${view.roundNumber} alla cieca: 1 carta ciascuno, vedi le carte avversarie ma non la tua.`;
+    } else if (view.phase === 'BIDDING') {
+      const blindPrefix = blindIntroNeeded
+        ? `Manche ${view.roundNumber} alla cieca. `
+        : '';
+      if (blindIntroNeeded) {
+        lastBlindRoundRef.current = view.roundNumber;
+      }
+      if (isHumanBidding) {
+        const forbiddenNote =
+          view.forbiddenBid !== null
+            ? ` Scommessa ${view.forbiddenBid} vietata per il mazziere.`
+            : '';
+        msg = `${blindPrefix}Tocca a te scommettere (${view.cardsInRound} ${view.cardsInRound === 1 ? 'carta' : 'carte'}).${forbiddenNote}`;
+      } else if (activeTurnPlayer) {
+        msg = `${blindPrefix}Turno di scommessa di ${activeTurnPlayer.name}.`;
+      }
+    } else if (view.phase === 'PLAYING_TRICK') {
+      if (isHumanPlaying) {
+        msg = `Mano ${view.trickNumber}: tocca a te giocare una carta.`;
+      } else if (activeTurnPlayer) {
+        msg = `Mano ${view.trickNumber}: turno di ${activeTurnPlayer.name}.`;
+      }
+    } else if (view.phase === 'BLIND_REVEAL') {
+      msg = 'Manche alla cieca: carte rivelate.';
+    } else if (view.phase === 'BLIND_ACE_CHOICE') {
+      if (isHumanBlindAce) {
+        msg = "Hai l'Asso di Denari alla cieca: scegli valore massimo o minimo.";
+      } else if (blindAcePlayer) {
+        msg = `${blindAcePlayer.name} sceglie il valore dell'Asso di Denari.`;
+      }
+    } else if (view.phase === 'TRICK_RESULT' && trickWinnerPlayer) {
+      const winnerPart =
+        trickWinnerPlayer.id === humanId
+          ? 'Hai vinto la mano'
+          : `${trickWinnerPlayer.name} vince la mano`;
+      msg = canAdvanceTrickManually
+        ? `${winnerPart}. Premi Spazio o attiva Avanti per continuare.`
+        : `${winnerPart}.`;
+    }
+
+    if (msg) {
+      setLiveAnnouncement(msg);
+    }
+  }, [
+    view.cycleNumber,
+    view.roundNumber,
+    view.trickNumber,
+    view.phase,
+    view.turnPlayerId,
+    view.blindAcePlayerId,
+    view.trickWinnerId,
+    view.isBlindRound,
+    view.cardsInRound,
+    view.forbiddenBid,
+    isHumanBidding,
+    isHumanPlaying,
+    isHumanBlindAce,
+    activeTurnPlayer,
+    blindAcePlayer,
+    trickWinnerPlayer,
+    humanId,
+    canAdvanceTrickManually,
+  ]);
+
+  // Announce 5-player dealer skip toast
+  useEffect(() => {
+    if (skipToastMessage && skipToastMessage !== lastSkipToastRef.current) {
+      lastSkipToastRef.current = skipToastMessage;
+      setLiveAnnouncement(skipToastMessage);
+    }
+  }, [skipToastMessage]);
+
+  // Announce online room notices/errors & connection status transitions
+  useEffect(() => {
+    const notice = online?.notice;
+    if (notice && notice.id !== lastNoticeIdRef.current) {
+      lastNoticeIdRef.current = notice.id;
+      setLiveAnnouncement(notice.message);
+    }
+  }, [online?.notice]);
+
+  useEffect(() => {
+    const status = online?.connectionStatus ?? null;
+    const prev = prevConnStatusRef.current;
+    prevConnStatusRef.current = status;
+    if (!status || status === prev) return;
+    if (status === 'reconnecting') {
+      setLiveAnnouncement('Connessione persa, riconnessione alla stanza in corso.');
+    } else if (status === 'disconnected') {
+      setLiveAnnouncement('Disconnesso dalla stanza.');
+    } else if (status === 'connected' && (prev === 'reconnecting' || prev === 'disconnected')) {
+      setLiveAnnouncement('Connessione alla stanza ripristinata.');
+    }
+  }, [online?.connectionStatus]);
 
   // Spacebar advances manual TRICK_RESULT pause (or Host confirmation in online mode)
   useEffect(() => {
@@ -544,29 +699,42 @@ export function GameTable({
 
   return (
     <div className="h-[100dvh] w-full overflow-hidden flex flex-col justify-between px-2 sm:px-5 py-1.5 sm:py-2.5 max-w-[1360px] mx-auto select-none">
+      {/* Live region for screen readers */}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
+
       {/* Compact Top HUD */}
       <header className="shrink-0 flex items-center justify-between gap-2 h-9 sm:h-10">
+        <h1 className="sr-only">Tavolo di gioco Scommessata</h1>
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             type="button"
             onClick={onExit}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-[11px] sm:text-xs font-semibold text-amber-100 transition cursor-pointer shrink-0"
+            aria-label="Torna al menu"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-[11px] sm:text-xs font-semibold text-amber-100 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
+            <ArrowLeft aria-hidden="true" className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Menu</span>
           </button>
 
           <div className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-xl bg-black/35 border border-amber-200/15 text-[11px] sm:text-xs whitespace-nowrap">
-            <span className="font-bold text-amber-300">G{view.cycleNumber}</span>
-            <span className="text-amber-100/25">·</span>
-            <span className="font-semibold text-amber-50">M{view.roundNumber}</span>
-            <span className="text-amber-100/25">·</span>
+            <span className="font-bold text-amber-300">
+              <span aria-hidden="true">G{view.cycleNumber}</span>
+              <span className="sr-only">Giro {view.cycleNumber}</span>
+            </span>
+            <span aria-hidden="true" className="text-amber-100/25">·</span>
+            <span className="font-semibold text-amber-50">
+              <span aria-hidden="true">M{view.roundNumber}</span>
+              <span className="sr-only">Manche {view.roundNumber}</span>
+            </span>
+            <span aria-hidden="true" className="text-amber-100/25">·</span>
             <span className="text-emerald-200 font-bold">
               {view.cardsInRound} {view.cardsInRound === 1 ? 'carta' : 'carte'}
             </span>
             {view.isBlindRound && (
               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-400/30 text-[9px] sm:text-[10px] font-bold">
-                <EyeOff className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                <EyeOff aria-hidden="true" className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
                 Cieca
               </span>
             )}
@@ -576,21 +744,22 @@ export function GameTable({
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {online && (
             <span className="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-black/35 border border-amber-300/30 text-[10px] sm:text-xs font-mono font-black tracking-widest text-amber-300">
+              <span className="sr-only">Stanza </span>
               {online.roomCode}
             </span>
           )}
           {online && online.connectionStatus !== 'connected' && (
             <span className="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-rose-950/75 border border-rose-400/50 text-[10px] font-bold text-rose-200 animate-pulse">
-              <WifiOff className="w-3 h-3" />
-              <span className="hidden sm:inline">Riconnessione…</span>
+              <WifiOff aria-hidden="true" className="w-3 h-3" />
+              <span className="sr-only sm:not-sr-only">Riconnessione…</span>
             </span>
           )}
-          <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/28 border border-amber-200/12 text-[11px] text-amber-100/75">
+          <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/28 border border-amber-200/12 text-[11px] text-amber-100/80">
             {END_MODE_LABELS[view.config.endMode]}
             {view.config.endMode === 'fixed_cycles' ? ` (${view.config.fixedCyclesCount})` : ''}
             {dealer && (
               <>
-                <span className="text-amber-100/25">·</span>
+                <span aria-hidden="true" className="text-amber-100/25">·</span>
                 <span>
                   Mazziere: <strong className="text-amber-200">{dealer.name}</strong>
                 </span>
@@ -600,10 +769,10 @@ export function GameTable({
           <button
             type="button"
             onClick={onOpenRules}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-[11px] sm:text-xs font-semibold text-amber-100 transition cursor-pointer"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-[11px] sm:text-xs font-semibold text-amber-100 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
             aria-label="Regole rapide"
           >
-            <BookOpen className="w-3.5 h-3.5 text-amber-300" />
+            <BookOpen aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
             <span className="hidden sm:inline">Regole</span>
           </button>
         </div>
@@ -618,15 +787,15 @@ export function GameTable({
             exit={{ opacity: 0, y: -14 }}
             className="fixed top-12 left-1/2 -translate-x-1/2 z-40 max-w-md w-[92vw] flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-[#10261e]/95 border border-amber-400/50 text-amber-100 shadow-2xl backdrop-blur-md"
           >
-            <Repeat2 className="w-4 h-4 text-amber-300 shrink-0" />
+            <Repeat2 aria-hidden="true" className="w-4 h-4 text-amber-300 shrink-0" />
             <p className="text-xs font-semibold leading-snug flex-1">{skipToastMessage}</p>
             <button
               type="button"
               onClick={onDismissSkipToast}
-              className="p-1 rounded-lg hover:bg-white/10 text-amber-200/70 hover:text-white transition"
+              className="p-1 rounded-lg hover:bg-white/10 text-amber-200/80 hover:text-white transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               aria-label="Chiudi avviso"
             >
-              <X className="w-3.5 h-3.5" />
+              <X aria-hidden="true" className="w-3.5 h-3.5" />
             </button>
           </motion.div>
         )}
@@ -651,10 +820,10 @@ export function GameTable({
             <button
               type="button"
               onClick={online.onDismissNotice}
-              className="p-1 rounded-lg hover:bg-white/10 text-amber-200/70 hover:text-white transition cursor-pointer"
+              className="p-1 rounded-lg hover:bg-white/10 text-amber-200/80 hover:text-white transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               aria-label="Chiudi avviso"
             >
-              <X className="w-3.5 h-3.5" />
+              <X aria-hidden="true" className="w-3.5 h-3.5" />
             </button>
           </motion.div>
         )}
@@ -663,7 +832,7 @@ export function GameTable({
       {/* Floating Spectator Badge (last_standing) */}
       {view.isSpectator && (
         <div className="fixed top-12 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-950/90 border border-sky-400/40 text-sky-100 text-[11px] font-semibold shadow-lg">
-          <Eye className="w-3.5 h-3.5 text-sky-300" />
+          <Eye aria-hidden="true" className="w-3.5 h-3.5 text-sky-300" />
           Modalità spettatore · Carte scoperte
         </div>
       )}
@@ -673,19 +842,13 @@ export function GameTable({
         {/* Oval Table + Perimeter Seats Wrapper (shared coordinate space so seats hug the wood rail) */}
         <div className="relative w-[74%] sm:w-[76%] md:w-[72%] h-[74%] sm:h-[76%] mt-2.5 sm:mt-0 max-w-[780px] max-h-[450px]">
           {/* Oval Wooden-Bezel Table */}
-          <div
-            className={`table-wood-rail relative w-full h-full rounded-[46%] sm:rounded-[50%] transition-shadow ${
-              view.phase === 'TRICK_RESULT' && canAdvanceTrickManually ? 'cursor-pointer' : ''
-            }`}
-            onClick={
-              view.phase === 'TRICK_RESULT' && canAdvanceTrickManually
-                ? onAdvanceAfterTrick
-                : undefined
-            }
-          >
+          <div className="table-wood-rail relative w-full h-full rounded-[46%] sm:rounded-[50%] transition-shadow">
             <div className="table-felt-surface w-full h-full rounded-[44%] sm:rounded-[50%] flex items-center justify-center">
               {/* Inner Brass Inlay Line */}
-              <div className="pointer-events-none absolute inset-2.5 sm:inset-4 rounded-[44%] sm:rounded-[50%] table-inlay-ring" />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-2.5 sm:inset-4 rounded-[44%] sm:rounded-[50%] table-inlay-ring"
+              />
 
               {/* Subtle Clockwise Direction Watermark */}
               <ClockwiseWatermark />
@@ -696,6 +859,16 @@ export function GameTable({
                   isCompactTrickTable ? 'table-trick-78' : ''
                 }`}
               >
+                {/* Full-felt pointer convenience target during TRICK_RESULT (keyboard/SR use the centered z-30 button) */}
+                {view.phase === 'TRICK_RESULT' && canAdvanceTrickManually && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    onClick={onAdvanceAfterTrick}
+                    className="absolute inset-0 z-[11] rounded-[inherit] bg-transparent border-0 cursor-pointer"
+                  />
+                )}
                 {/* Centered Phase Status Pill & Empty-Felt Round Marker (always in the open center, never under 12 o'clock) */}
                 {!isHumanBidding &&
                   !isHumanBlindAce &&
@@ -708,7 +881,7 @@ export function GameTable({
                       }`}
                     >
                       {view.currentTrick.length === 0 && (
-                        <span className="text-[10px] sm:text-xs font-semibold uppercase tracking-[0.2em] text-amber-200/30 whitespace-nowrap">
+                        <span className="px-2.5 py-0.5 rounded-full bg-black/35 text-[10px] sm:text-xs font-semibold uppercase tracking-[0.2em] text-amber-100/85 whitespace-nowrap">
                           {view.cardsInRound > 1
                             ? `Mano ${Math.max(1, view.trickNumber)} / ${view.cardsInRound}`
                             : 'Manche alla cieca'}
@@ -731,10 +904,12 @@ export function GameTable({
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.94 }}
                     className="relative z-20 w-[78%] max-w-[206px] sm:w-fit sm:max-w-[400px] sm:min-w-[280px] rounded-2xl bg-[#0a1c15]/92 border border-amber-300/45 px-3 py-3 sm:px-5 sm:py-4 shadow-[0_14px_38px_rgba(0,0,0,0.62)] backdrop-blur-md text-center space-y-2.5"
-                    onClick={(e) => e.stopPropagation()}
                   >
                     <div className="flex items-center justify-center gap-2.5">
-                      <p className="font-display text-sm sm:text-lg font-bold text-amber-100 leading-snug">
+                      <p
+                        id="bid-prompt-title"
+                        className="font-display text-sm sm:text-lg font-bold text-amber-100 leading-snug"
+                      >
                         Quante mani pensi di vincere?
                       </p>
                       {online?.turnTimer && (
@@ -749,6 +924,8 @@ export function GameTable({
                       )}
                     </div>
                     <div
+                      role="group"
+                      aria-labelledby="bid-prompt-title"
                       className={
                         useMobileBidGrid
                           ? 'grid grid-cols-3 gap-2 w-fit mx-auto sm:flex sm:flex-nowrap sm:items-center sm:justify-center sm:gap-2'
@@ -763,6 +940,11 @@ export function GameTable({
                             type="button"
                             disabled={forbidden}
                             onClick={() => onSubmitBid(bid)}
+                            aria-label={
+                              forbidden
+                                ? `Scommessa ${bid} vietata per vincolo del mazziere`
+                                : `Scommetti ${bid} ${bid === 1 ? 'mano' : 'mani'}`
+                            }
                             title={
                               forbidden
                                 ? `Vietato per il mazziere: somma ${sumOtherBids} + ${bid} = ${view.cardsInRound}`
@@ -772,9 +954,9 @@ export function GameTable({
                               useMobileBidGrid
                                 ? 'min-w-[44px] h-10 sm:min-w-0 sm:w-11 sm:h-11'
                                 : 'w-9 h-10 min-[380px]:w-10 sm:w-11 sm:h-11'
-                            } rounded-xl font-extrabold text-base transition border ${
+                            } rounded-xl font-extrabold text-base transition border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a1c15] ${
                               forbidden
-                                ? 'bg-rose-950/60 border-rose-400/40 text-rose-300/60 line-through cursor-not-allowed'
+                                ? 'bg-rose-950/60 border-rose-400/40 text-rose-200/85 line-through cursor-not-allowed'
                                 : 'bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 border-amber-100/70 text-amber-950 shadow-md cursor-pointer'
                             }`}
                           >
@@ -784,8 +966,8 @@ export function GameTable({
                       })}
                     </div>
                     {isHumanDealer && view.forbiddenBid !== null && (
-                      <p className="inline-flex items-center justify-center gap-1 text-[10px] sm:text-[11px] font-semibold text-rose-300 leading-tight">
-                        <Ban className="w-3 h-3 shrink-0" />
+                      <p className="inline-flex items-center justify-center gap-1 text-[10px] sm:text-[11px] font-semibold text-rose-200 leading-tight">
+                        <Ban aria-hidden="true" className="w-3 h-3 shrink-0" />
                         <span>
                           Vincolo mazziere: <strong>{view.forbiddenBid}</strong> vietato ({sumOtherBids} + {view.forbiddenBid} = {view.cardsInRound})
                         </span>
@@ -803,33 +985,36 @@ export function GameTable({
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.94 }}
                     className="relative z-20 w-[92%] max-w-[360px] rounded-2xl bg-[#0a1c15]/95 border border-amber-300/60 p-3.5 sm:p-4 shadow-2xl text-center space-y-2.5"
-                    onClick={(e) => e.stopPropagation()}
                   >
                     <div className="flex items-center justify-center gap-2 text-amber-300 font-display font-bold text-sm sm:text-base">
-                      <Sparkles className="w-4 h-4 shrink-0" />
-                      <span>Asso di Denari alla cieca</span>
+                      <Sparkles aria-hidden="true" className="w-4 h-4 shrink-0" />
+                      <span id="blind-ace-title">Asso di Denari alla cieca</span>
                     </div>
-                    <p className="text-[11px] sm:text-xs text-amber-100/80">
+                    <p className="text-[11px] sm:text-xs text-amber-100/85">
                       Scommessa: <strong>{humanPlayer.bid}</strong> · Scegli il valore:
                     </p>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div
+                      role="group"
+                      aria-labelledby="blind-ace-title"
+                      className="grid grid-cols-2 gap-2"
+                    >
                       <button
                         type="button"
                         onClick={() => onChooseBlindAce('HIGH')}
-                        className="py-2 px-2.5 rounded-xl bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-black text-xs sm:text-sm shadow-[0_0_20px_rgba(245,158,11,0.42)] transition cursor-pointer"
+                        className="py-2 px-2.5 rounded-xl bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-black text-xs sm:text-sm shadow-[0_0_20px_rgba(245,158,11,0.42)] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a1c15]"
                       >
                         Massima (+)
-                        <span className="block text-[9px] sm:text-[10px] font-bold opacity-80">
+                        <span className="block text-[9px] sm:text-[10px] font-bold opacity-85">
                           41 · Vince su tutto
                         </span>
                       </button>
                       <button
                         type="button"
                         onClick={() => onChooseBlindAce('LOW')}
-                        className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-500/70 font-black text-xs sm:text-sm transition cursor-pointer"
+                        className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-500/70 font-black text-xs sm:text-sm transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a1c15]"
                       >
                         Minima (−)
-                        <span className="block text-[9px] sm:text-[10px] font-bold opacity-75">
+                        <span className="block text-[9px] sm:text-[10px] font-bold opacity-85">
                           0 · Perde con tutto
                         </span>
                       </button>
@@ -912,17 +1097,16 @@ export function GameTable({
                         initial={{ opacity: 0, scale: 0.92 }}
                         animate={{ opacity: 1, scale: 1 }}
                         exit={{ opacity: 0, scale: 0.92 }}
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        onClick={() => {
                           onAdvanceAfterTrick();
                         }}
-                        className="pointer-events-auto flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-1 sm:py-2 rounded-2xl sm:rounded-full bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-[10px] sm:text-xs shadow-[0_8px_28px_rgba(0,0,0,0.65),0_0_22px_rgba(251,191,36,0.45)] border border-amber-100 max-w-full cursor-pointer"
+                        className="pointer-events-auto flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-1 sm:py-2 rounded-2xl sm:rounded-full bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-[10px] sm:text-xs shadow-[0_8px_28px_rgba(0,0,0,0.65),0_0_22px_rgba(251,191,36,0.45)] border border-amber-100 max-w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b3022]"
                       >
                         <span className="hidden sm:inline-flex items-center gap-1.5 truncate">
                           <span className="truncate">
                             {trickWinnerPlayer.name} vince la mano · Clicca qui o premi Spazio
                           </span>
-                          <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                          <ArrowRight aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
                         </span>
                         <span className="sm:hidden flex flex-col items-center leading-tight">
                           <span className="truncate max-w-[104px]">
@@ -930,7 +1114,7 @@ export function GameTable({
                           </span>
                           <span className="inline-flex items-center gap-0.5 text-[9px] font-bold opacity-85">
                             Avanti
-                            <ArrowRight className="w-2.5 h-2.5 shrink-0" />
+                            <ArrowRight aria-hidden="true" className="w-2.5 h-2.5 shrink-0" />
                           </span>
                         </span>
                       </motion.button>
@@ -1029,7 +1213,8 @@ export function GameTable({
                   title="Mazziere"
                   className="px-1.5 py-0.5 rounded-full bg-amber-400 text-amber-950 font-black text-[9px] uppercase leading-none"
                 >
-                  M
+                  <span aria-hidden="true">M</span>
+                  <span className="sr-only">Mazziere</span>
                 </span>
               )}
               {firstOfHandId === humanId && !humanPlayer.eliminated && (
@@ -1037,7 +1222,8 @@ export function GameTable({
                   title="Primo di mano"
                   className="px-1.5 py-0.5 rounded-full bg-emerald-700 text-amber-100 border border-amber-200/35 font-extrabold text-[9px] leading-none"
                 >
-                  1°
+                  <span aria-hidden="true">1°</span>
+                  <span className="sr-only">Primo di mano</span>
                 </span>
               )}
               {(isHumanBidding || isHumanPlaying || isHumanBlindAce) && (
@@ -1059,14 +1245,20 @@ export function GameTable({
             </div>
             <div className="flex items-center gap-2 sm:gap-3 font-bold shrink-0">
               <span className="inline-flex items-center gap-1 text-rose-300 tabular-nums">
-                <Heart className="w-3.5 h-3.5 fill-current" />
+                <Heart aria-hidden="true" className="w-3.5 h-3.5 fill-current" />
                 {humanPlayer.lives}
+                <span className="sr-only"> {humanPlayer.lives === 1 ? 'vita' : 'vite'}</span>
               </span>
-              <span className="text-amber-100/25">|</span>
+              <span aria-hidden="true" className="text-amber-100/25">|</span>
               <span className="text-amber-200 tabular-nums">
-                {humanPlayer.tricksWon} / {humanPlayer.bid ?? '–'}
-                <span className="hidden sm:inline font-medium text-amber-100/55 ml-1">
+                <span aria-hidden="true">
+                  {humanPlayer.tricksWon} / {humanPlayer.bid ?? '–'}
+                </span>
+                <span aria-hidden="true" className="hidden sm:inline font-medium text-amber-100/75 ml-1">
                   mani
+                </span>
+                <span className="sr-only">
+                  Mani vinte {humanPlayer.tricksWon}, scommessa {humanPlayer.bid ?? 'nessuna'}
                 </span>
               </span>
             </div>
@@ -1104,7 +1296,7 @@ export function GameTable({
                         : undefined
                     }
                   />
-                  <span className="text-[10px] font-medium text-amber-100/65">
+                  <span className="text-[10px] font-medium text-amber-100/75">
                     {blindOwnFaceDown
                       ? 'Coperta finché tutti non scommettono'
                       : 'Carta rivelata!'}
@@ -1112,7 +1304,11 @@ export function GameTable({
                 </div>
               ) : (
                 <div className="relative flex items-end justify-center pt-1.5 pb-0.5 overflow-visible">
-                  <div className="flex items-end justify-center -space-x-3 sm:-space-x-2 md:-space-x-1 overflow-visible">
+                  <div
+                    role="group"
+                    aria-label="Le tue carte in mano"
+                    className="flex items-end justify-center -space-x-3 sm:-space-x-2 md:-space-x-1 overflow-visible"
+                  >
                     {humanPlayer.visibleHand.map((card, idx) => {
                       if (!card) {
                         return (
@@ -1152,40 +1348,53 @@ export function GameTable({
                           transition={{ type: 'spring', stiffness: 280, damping: 22 }}
                           className="relative overflow-visible"
                         >
-                          {/* Inline Ace of Denari Choice Popover */}
+                          <PlayingCard
+                            card={card}
+                            size="hand"
+                            interactive={isHumanPlaying}
+                            disabled={!isHumanPlaying}
+                            selected={isSelectedAce}
+                            ariaExpanded={isAce && isHumanPlaying ? isSelectedAce : undefined}
+                            buttonRef={isAce ? aceCardButtonRef : undefined}
+                            onClick={() => handleHandCardClick(card)}
+                          />
+
+                          {/* Inline Ace of Denari Choice Popover (placed after trigger for natural Tab order) */}
                           <AnimatePresence>
                             {isAce && isSelectedAce && isHumanPlaying && (
                               <motion.div
+                                role="group"
+                                aria-label="Scegli il valore dell'Asso di Denari"
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    setSelectedAceCardId(null);
+                                    aceCardButtonRef.current?.focus({ preventScroll: true });
+                                  }
+                                }}
                                 initial={{ opacity: 0, y: 6, scale: 0.92 }}
                                 animate={{ opacity: 1, y: 0, scale: 1 }}
                                 exit={{ opacity: 0, y: 6, scale: 0.92 }}
                                 className="absolute -top-[74px] left-1/2 -translate-x-1/2 z-50 flex flex-col gap-1 p-1.5 rounded-xl bg-[#0d221a]/96 border border-amber-300/75 shadow-2xl min-w-[120px]"
                               >
                                 <button
+                                  ref={aceHighButtonRef}
                                   type="button"
                                   onClick={() => handlePlayAceChoice(card.id, 'HIGH')}
-                                  className="px-2.5 py-1.5 rounded-lg bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-black text-[11px] transition cursor-pointer whitespace-nowrap"
+                                  className="px-2.5 py-1.5 rounded-lg bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-black text-[11px] transition cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0d221a]"
                                 >
                                   Massima (+)
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handlePlayAceChoice(card.id, 'LOW')}
-                                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-500/70 font-black text-[11px] transition cursor-pointer whitespace-nowrap"
+                                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-500/70 font-black text-[11px] transition cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0d221a]"
                                 >
                                   Minima (−)
                                 </button>
                               </motion.div>
                             )}
                           </AnimatePresence>
-
-                          <PlayingCard
-                            card={card}
-                            size="hand"
-                            interactive={isHumanPlaying}
-                            selected={isSelectedAce}
-                            onClick={() => handleHandCardClick(card)}
-                          />
                         </motion.div>
                       );
                     })}
@@ -1197,7 +1406,7 @@ export function GameTable({
               <div className="hidden sm:block" aria-hidden="true" />
             </div>
           ) : (
-            <div className="py-3 text-xs text-amber-100/50 font-medium">
+            <div className="py-3 text-xs text-amber-100/75 font-medium">
               {humanPlayer.eliminated
                 ? 'Sei stato eliminato in questa partita.'
                 : 'Nessuna carta rimasta in mano.'}

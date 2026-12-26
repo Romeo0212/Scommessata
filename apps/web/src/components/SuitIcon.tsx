@@ -9,7 +9,7 @@ export function SuitIcon({ suit, className = 'w-6 h-6' }: SuitIconProps) {
   switch (suit) {
     case 'DENARI':
       return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true" focusable="false">
           <circle cx="32" cy="32" r="26" fill="#f59e0b" stroke="#92400e" strokeWidth="3.5" />
           <circle cx="32" cy="32" r="19" fill="#fde68a" stroke="#b45309" strokeWidth="2" />
           <path
@@ -21,7 +21,7 @@ export function SuitIcon({ suit, className = 'w-6 h-6' }: SuitIconProps) {
       );
     case 'COPPE':
       return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true" focusable="false">
           <path
             d="M16 14 H48 C48 29 41 36 32 37 C23 36 16 29 16 14 Z"
             fill="#dc2626"
@@ -35,7 +35,7 @@ export function SuitIcon({ suit, className = 'w-6 h-6' }: SuitIconProps) {
       );
     case 'SPADE':
       return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true" focusable="false">
           <path
             d="M32 6 L39 18 L36 42 H28 L25 18 Z"
             fill="#2563eb"
@@ -51,7 +51,7 @@ export function SuitIcon({ suit, className = 'w-6 h-6' }: SuitIconProps) {
       );
     case 'BASTONI':
       return (
-        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true" focusable="false">
           <path
             d="M32 8 C39 8 43 13 42 20 L38 40 L39 54 C39 56 36 58 32 58 C28 58 25 56 25 54 L26 40 L22 20 C21 13 25 8 32 8 Z"
             fill="#15803d"
