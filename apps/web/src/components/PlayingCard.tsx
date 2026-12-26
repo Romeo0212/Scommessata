@@ -17,6 +17,7 @@ export type CardSize =
   | 'lg'
   | 'hand'
   | 'trick'
+  | 'trick-dense'
   | 'blind'
   | 'opp-blind'
   | 'opp-mini';
@@ -71,6 +72,14 @@ const SIZE_CLASSES: Record<
     suitSm: 'w-2.5 h-2.5 sm:w-3.5 sm:h-3.5',
     suitLg: 'w-6 h-6 sm:w-8 sm:h-8',
     label: 'hidden sm:block text-[7px] md:text-[8px]',
+    pad: 'p-0.5 sm:p-1',
+  },
+  'trick-dense': {
+    box: 'card-size-trick-dense rounded-md sm:rounded-lg',
+    rank: 'text-[10px] sm:text-[11px] md:text-xs',
+    suitSm: 'w-2 h-2 sm:w-2.5 sm:h-2.5',
+    suitLg: 'w-5 h-5 sm:w-6 sm:h-6',
+    label: 'hidden md:block text-[6.5px]',
     pad: 'p-0.5 sm:p-1',
   },
   blind: {

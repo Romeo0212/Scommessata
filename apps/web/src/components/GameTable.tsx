@@ -44,58 +44,60 @@ const END_MODE_LABELS: Record<EndConditionMode, string> = {
   last_standing: 'Ultimo in piedi',
 };
 
-interface SeatAnchor {
-  x: number; // percentage 0..100
-  y: number; // percentage 0..100
+interface TableRadii {
+  rxSeat: number; // % of table box width
+  rySeat: number; // % of table box height
+  rxCard: number; // % of felt width
+  ryCard: number; // % of felt height
 }
 
 /**
- * Clockwise seat coordinates around the oval table perimeter
- * (human sits at bottom center: { x: 50, y: 98 }).
- * Order: left -> upper-left -> top -> upper-right -> right.
+ * Responsive elliptical radii for seats (outer wood rim) and played cards (inner felt ring).
+ * Both rings share the exact same polar angle per player:
+ *   angleDeg = 90 + (i * 360) / totalPlayers  (i = 0 is human at 6 o'clock, clockwise).
  */
-const OPPONENT_LAYOUTS: Record<number, SeatAnchor[]> = {
-  1: [{ x: 50, y: 6 }],
-  2: [
-    { x: 20, y: 12 },
-    { x: 80, y: 12 },
-  ],
-  3: [
-    { x: 8, y: 48 },
-    { x: 50, y: 6 },
-    { x: 92, y: 48 },
-  ],
-  4: [
-    { x: 8, y: 54 },
-    { x: 27, y: 9 },
-    { x: 73, y: 9 },
-    { x: 92, y: 54 },
-  ],
-  5: [
-    { x: 8, y: 58 },
-    { x: 18, y: 15 },
-    { x: 50, y: 5 },
-    { x: 82, y: 15 },
-    { x: 92, y: 58 },
-  ],
-  6: [
-    { x: 8, y: 63 },
-    { x: 12, y: 21 },
-    { x: 35, y: 6 },
-    { x: 65, y: 6 },
-    { x: 88, y: 21 },
-    { x: 92, y: 63 },
-  ],
-  7: [
-    { x: 8, y: 65 },
-    { x: 11, y: 26 },
-    { x: 29, y: 7 },
-    { x: 50, y: 4 },
-    { x: 71, y: 7 },
-    { x: 89, y: 26 },
-    { x: 92, y: 65 },
-  ],
-};
+function getTableRadii(totalPlayers: number, isMobile: boolean): TableRadii {
+  if (isMobile) {
+    if (totalPlayers >= 7) {
+      return { rxSeat: 54, rySeat: 50, rxCard: 33, ryCard: 36 };
+    }
+    if (totalPlayers === 6) {
+      return { rxSeat: 54, rySeat: 50, rxCard: 34, ryCard: 35 };
+    }
+    if (totalPlayers === 5) {
+      return { rxSeat: 54, rySeat: 50, rxCard: 34, ryCard: 34 };
+    }
+    return { rxSeat: 54, rySeat: 50, rxCard: 33, ryCard: 32 };
+  }
+
+  // Desktop (>= 640px) — true horizontal oval
+  if (totalPlayers >= 7) {
+    return { rxSeat: 53.5, rySeat: 55, rxCard: 36, ryCard: 29 };
+  }
+  if (totalPlayers === 6) {
+    return { rxSeat: 53.5, rySeat: 55, rxCard: 35, ryCard: 29.5 };
+  }
+  if (totalPlayers === 5) {
+    return { rxSeat: 53.5, rySeat: 55, rxCard: 34, ryCard: 29 };
+  }
+  return { rxSeat: 53.5, rySeat: 55, rxCard: 33, ryCard: 25.5 };
+}
+
+function useIsMobileViewport(): boolean {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 639px)').matches : false,
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 639px)');
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    setIsMobile(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  return isMobile;
+}
 
 /** Deterministic micro-rotation in [-4°, +4°] for physical card placement feel. */
 function getDeterministicRotation(seed: string): number {
@@ -252,31 +254,68 @@ function OpponentSeat({
   );
 }
 
-/** Subtle etched clockwise flow ring inside the oval felt. */
+/** Subtle etched clockwise flow ring with distortion-free cardinal arrowheads. */
 function ClockwiseWatermark() {
+  const arrowClass = 'w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#e8c274]';
+  const arrowPath = 'M 5 3 L 11 8 L 5 13';
+
   return (
-    <svg
-      viewBox="0 0 260 150"
-      className="pointer-events-none absolute inset-0 w-full h-full opacity-[0.13]"
-      fill="none"
+    <div
+      className="pointer-events-none absolute inset-5 sm:inset-8 rounded-[44%] sm:rounded-[50%] border border-dashed border-[#e8c274]/20 opacity-80"
       aria-hidden="true"
     >
-      <path
-        d="M 48 118 A 96 58 0 0 1 124 18"
-        stroke="#e8c274"
-        strokeWidth="1.5"
-        strokeDasharray="4 6"
-      />
-      <path d="M 118 14 L 126 18 L 119 23" stroke="#e8c274" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      {/* 12 o'clock -> clockwise right (0°) */}
+      <span className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-[#16553e]/75 px-0.5 rounded-full">
+        <svg viewBox="0 0 16 16" fill="none" className={arrowClass}>
+          <path
+            d={arrowPath}
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </span>
 
-      <path
-        d="M 136 18 A 96 58 0 0 1 212 118"
-        stroke="#e8c274"
-        strokeWidth="1.5"
-        strokeDasharray="4 6"
-      />
-      <path d="M 207 113 L 213 119 L 216 111" stroke="#e8c274" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+      {/* 3 o'clock -> clockwise down (90°) */}
+      <span className="absolute right-0 top-1/2 translate-x-1/2 -translate-y-1/2 bg-[#114431]/75 py-0.5 rounded-full">
+        <svg viewBox="0 0 16 16" fill="none" className={`${arrowClass} rotate-90`}>
+          <path
+            d={arrowPath}
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </span>
+
+      {/* 6 o'clock -> clockwise left (180°) */}
+      <span className="absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2 bg-[#0f3d2c]/75 px-0.5 rounded-full">
+        <svg viewBox="0 0 16 16" fill="none" className={`${arrowClass} rotate-180`}>
+          <path
+            d={arrowPath}
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </span>
+
+      {/* 9 o'clock -> clockwise up (270°) */}
+      <span className="absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-[#114431]/75 py-0.5 rounded-full">
+        <svg viewBox="0 0 16 16" fill="none" className={`${arrowClass} -rotate-90`}>
+          <path
+            d={arrowPath}
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </span>
+    </div>
   );
 }
 
@@ -294,6 +333,7 @@ export function GameTable({
   onExit,
 }: GameTableProps) {
   const [selectedAceCardId, setSelectedAceCardId] = useState<CardId | null>(null);
+  const isMobile = useIsMobileViewport();
 
   const humanPlayer = view.players.find((p) => p.id === humanId)!;
   const dealer = view.players.find((p) => p.seatIndex === view.dealerSeatIndex);
@@ -324,21 +364,21 @@ export function GameTable({
     });
   }, [view.players, humanId, humanPlayer.seatIndex]);
 
-  const opponentAnchors = OPPONENT_LAYOUTS[orderedOpponents.length] ?? OPPONENT_LAYOUTS[3];
+  const totalPlayers = view.players.length;
 
-  // Normalized directional vector (dx, dy) from table center (50, 50) to each player
-  const playerDirectionMap = useMemo(() => {
-    const map = new Map<string, { dx: number; dy: number }>();
-    map.set(humanId, { dx: 0, dy: 1 });
+  // Pure mathematical polar angles: i = 0 is human at 90° (6 o'clock), proceeding clockwise
+  const playerPolarMap = useMemo(() => {
+    const map = new Map<string, { cos: number; sin: number }>();
+    const humanAngleRad = Math.PI / 2;
+    map.set(humanId, { cos: Math.cos(humanAngleRad), sin: Math.sin(humanAngleRad) });
     orderedOpponents.forEach((opp, idx) => {
-      const anchor = opponentAnchors[idx];
-      const vx = anchor.x - 50;
-      const vy = anchor.y - 50;
-      const len = Math.hypot(vx, vy) || 1;
-      map.set(opp.id, { dx: vx / len, dy: vy / len });
+      const i = idx + 1;
+      const angleDeg = 90 + (i * 360) / totalPlayers;
+      const angleRad = (angleDeg * Math.PI) / 180;
+      map.set(opp.id, { cos: Math.cos(angleRad), sin: Math.sin(angleRad) });
     });
     return map;
-  }, [humanId, orderedOpponents, opponentAnchors]);
+  }, [humanId, orderedOpponents, totalPlayers]);
 
   // Reset inline Ace picker whenever turn/phase changes
   useEffect(() => {
@@ -407,8 +447,11 @@ export function GameTable({
     !view.isSpectator;
 
   const isDenseTable = orderedOpponents.length >= 5;
-  const spreadX = view.currentTrick.length >= 6 ? 34 : 30;
-  const spreadY = view.currentTrick.length >= 6 ? 27 : 24;
+  const useDenseTrickCards = totalPlayers >= 6;
+  const isCompactTrickTable = totalPlayers >= 7;
+  const radii = getTableRadii(totalPlayers, isMobile);
+  const bidOptionsCount = view.cardsInRound + 1;
+  const useMobileBidGrid = bidOptionsCount >= 5;
 
   return (
     <div className="h-[100dvh] w-full overflow-hidden flex flex-col justify-between px-2 sm:px-5 py-1.5 sm:py-2.5 max-w-[1360px] mx-auto select-none">
@@ -497,30 +540,42 @@ export function GameTable({
         </div>
       )}
 
-      {/* Oval Table Stage — Circular Clockwise Layout */}
+      {/* Oval Table Stage — Pure Polar Clockwise Layout */}
       <main className="relative flex-1 min-h-0 flex items-center justify-center my-0.5 sm:my-1">
-        {/* Oval Wooden-Bezel Table */}
-        <div
-          className={`table-wood-rail relative w-[86%] sm:w-[78%] md:w-[74%] h-[78%] sm:h-[82%] max-w-[840px] max-h-[440px] rounded-[3.2rem] sm:rounded-[999px] transition-shadow ${
-            view.phase === 'TRICK_RESULT' ? 'cursor-pointer' : ''
-          }`}
-          onClick={view.phase === 'TRICK_RESULT' ? onAdvanceAfterTrick : undefined}
-        >
-          <div className="table-felt-surface w-full h-full rounded-[2.6rem] sm:rounded-[999px] flex items-center justify-center">
-            {/* Inner Brass Inlay Line */}
-            <div className="pointer-events-none absolute inset-3 sm:inset-5 rounded-[2.1rem] sm:rounded-[999px] table-inlay-ring" />
+        {/* Oval Table + Perimeter Seats Wrapper (shared coordinate space so seats hug the wood rail) */}
+        <div className="relative w-[74%] sm:w-[76%] md:w-[72%] h-[78%] sm:h-[76%] max-w-[780px] max-h-[450px]">
+          {/* Oval Wooden-Bezel Table */}
+          <div
+            className={`table-wood-rail relative w-full h-full rounded-[46%] sm:rounded-[50%] transition-shadow ${
+              view.phase === 'TRICK_RESULT' ? 'cursor-pointer' : ''
+            }`}
+            onClick={view.phase === 'TRICK_RESULT' ? onAdvanceAfterTrick : undefined}
+          >
+            <div className="table-felt-surface w-full h-full rounded-[44%] sm:rounded-[50%] flex items-center justify-center">
+              {/* Inner Brass Inlay Line */}
+              <div className="pointer-events-none absolute inset-2.5 sm:inset-4 rounded-[44%] sm:rounded-[50%] table-inlay-ring" />
 
-            {/* Subtle Clockwise Direction Watermark */}
-            <ClockwiseWatermark />
+              {/* Subtle Clockwise Direction Watermark */}
+              <ClockwiseWatermark />
 
-            {/* Center Content Layer */}
-            <div className="relative z-10 w-full h-full flex items-center justify-center">
-              {/* Phase Status Pill (top of felt) */}
-              {statusText && !isHumanBidding && !isHumanBlindAce && (
-                <div className="absolute top-3 sm:top-5 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-black/40 border border-amber-200/20 text-[11px] sm:text-xs font-semibold text-amber-100 whitespace-nowrap shadow">
-                  {statusText}
-                </div>
-              )}
+              {/* Center Content Layer */}
+              <div
+                className={`relative z-10 w-full h-full flex items-center justify-center ${
+                  isCompactTrickTable ? 'table-trick-78' : ''
+                }`}
+              >
+                {/* Phase Status Pill (top when felt is empty, center of ring when cards are played) */}
+                {statusText && !isHumanBidding && !isHumanBlindAce && (
+                  <div
+                    className={`absolute left-1/2 -translate-x-1/2 z-20 px-2.5 sm:px-3 py-1 rounded-full bg-black/45 border border-amber-200/20 text-[10px] sm:text-xs font-semibold text-amber-100 whitespace-nowrap shadow backdrop-blur-xs ${
+                      view.currentTrick.length > 0
+                        ? 'top-1/2 -translate-y-1/2 max-w-[54%] sm:max-w-[56%] truncate'
+                        : 'top-4 sm:top-6'
+                    }`}
+                  >
+                    {statusText}
+                  </div>
+                )}
 
               {/* Bidding Overlay Directly Inside Empty Center of Felt */}
               <AnimatePresence>
@@ -529,14 +584,20 @@ export function GameTable({
                     initial={{ opacity: 0, scale: 0.94 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.94 }}
-                    className="relative z-20 w-[92%] max-w-[400px] rounded-2xl bg-[#0a1c15]/92 border border-amber-300/45 px-3.5 py-3 sm:px-5 sm:py-4 shadow-[0_14px_38px_rgba(0,0,0,0.62)] backdrop-blur-md text-center space-y-2.5"
+                    className="relative z-20 w-[78%] max-w-[206px] sm:w-fit sm:max-w-[400px] sm:min-w-[280px] rounded-2xl bg-[#0a1c15]/92 border border-amber-300/45 px-3 py-3 sm:px-5 sm:py-4 shadow-[0_14px_38px_rgba(0,0,0,0.62)] backdrop-blur-md text-center space-y-2.5"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <p className="font-display text-base sm:text-lg font-bold text-amber-100 leading-tight">
+                    <p className="font-display text-sm sm:text-lg font-bold text-amber-100 leading-snug">
                       Quante prese pensi di fare?
                     </p>
-                    <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
-                      {Array.from({ length: view.cardsInRound + 1 }, (_, bid) => {
+                    <div
+                      className={
+                        useMobileBidGrid
+                          ? 'grid grid-cols-3 gap-2 w-fit mx-auto sm:flex sm:flex-nowrap sm:items-center sm:justify-center sm:gap-2'
+                          : 'flex flex-nowrap items-center justify-center gap-1.5 sm:gap-2'
+                      }
+                    >
+                      {Array.from({ length: bidOptionsCount }, (_, bid) => {
                         const forbidden = view.forbiddenBid === bid;
                         return (
                           <button
@@ -549,7 +610,11 @@ export function GameTable({
                                 ? `Vietato per il mazziere: somma ${sumOtherBids} + ${bid} = ${view.cardsInRound}`
                                 : `Dichiara ${bid}`
                             }
-                            className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl font-extrabold text-sm sm:text-base transition border ${
+                            className={`shrink-0 ${
+                              useMobileBidGrid
+                                ? 'min-w-[44px] h-10 sm:min-w-0 sm:w-11 sm:h-11'
+                                : 'w-9 h-10 min-[380px]:w-10 sm:w-11 sm:h-11'
+                            } rounded-xl font-extrabold text-base transition border ${
                               forbidden
                                 ? 'bg-rose-950/60 border-rose-400/40 text-rose-300/60 line-through cursor-not-allowed'
                                 : 'bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 border-amber-100/70 text-amber-950 shadow-md cursor-pointer'
@@ -563,7 +628,9 @@ export function GameTable({
                     {isHumanDealer && view.forbiddenBid !== null && (
                       <p className="inline-flex items-center justify-center gap-1 text-[10px] sm:text-[11px] font-semibold text-rose-300 leading-tight">
                         <Ban className="w-3 h-3 shrink-0" />
-                        Vincolo mazziere: <strong>{view.forbiddenBid}</strong> vietato ({sumOtherBids} + {view.forbiddenBid} = {view.cardsInRound})
+                        <span>
+                          Vincolo mazziere: <strong>{view.forbiddenBid}</strong> vietato ({sumOtherBids} + {view.forbiddenBid} = {view.cardsInRound})
+                        </span>
                       </p>
                     )}
                   </motion.div>
@@ -622,18 +689,18 @@ export function GameTable({
                 </span>
               )}
 
-              {/* Spatially Oriented Played Cards */}
+              {/* Spatially Oriented Played Cards — Exact Polar Ellipse */}
               <AnimatePresence>
                 {view.currentTrick.map((played) => {
                   const owner = view.players.find((p) => p.id === played.playerId);
-                  const dir = playerDirectionMap.get(played.playerId) ?? { dx: 0, dy: 0 };
+                  const polar = playerPolarMap.get(played.playerId) ?? { cos: 0, sin: 0 };
                   const isWinner =
                     view.phase === 'TRICK_RESULT' && view.trickWinnerId === played.playerId;
                   const rotation = getDeterministicRotation(
                     `${played.playerId}_${played.card.id}_${view.trickNumber}`,
                   );
-                  const targetLeft = 50 + dir.dx * spreadX;
-                  const targetTop = 50 + dir.dy * spreadY;
+                  const targetLeft = 50 + radii.rxCard * polar.cos;
+                  const targetTop = 50 + radii.ryCard * polar.sin;
 
                   return (
                     <motion.div
@@ -646,16 +713,16 @@ export function GameTable({
                       }}
                       initial={{
                         opacity: 0,
-                        x: `calc(-50% + ${Math.round(dir.dx * 85)}px)`,
-                        y: `calc(-50% + ${Math.round(dir.dy * 65)}px)`,
+                        x: `calc(-50% + ${Math.round(polar.cos * 80)}px)`,
+                        y: `calc(-50% + ${Math.round(polar.sin * 64)}px)`,
                         scale: 0.65,
                         rotate: rotation * 2,
                       }}
                       animate={{
                         opacity: 1,
                         x: '-50%',
-                        y: isWinner ? 'calc(-50% - 6px)' : '-50%',
-                        scale: isWinner ? 1.1 : 1,
+                        y: isWinner ? 'calc(-50% - 4px)' : '-50%',
+                        scale: isWinner ? (isCompactTrickTable ? 1.06 : 1.09) : 1,
                         rotate: rotation,
                       }}
                       exit={{ opacity: 0, scale: 0.7 }}
@@ -664,15 +731,19 @@ export function GameTable({
                     >
                       <PlayingCard
                         card={played.card}
-                        size="trick"
+                        size={useDenseTrickCards ? 'trick-dense' : 'trick'}
                         aceChoice={played.aceChoice}
                         highlightWinner={isWinner}
                       />
                       <span
-                        className={`text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded-full truncate max-w-[74px] shadow ${
+                        className={`font-bold rounded-full truncate shadow leading-tight ${
+                          useDenseTrickCards
+                            ? 'text-[8px] sm:text-[9px] px-1.5 py-[1px] max-w-[54px] sm:max-w-[66px]'
+                            : 'text-[9px] sm:text-[10px] px-1.5 py-0.5 max-w-[74px]'
+                        } ${
                           isWinner
                             ? 'bg-amber-400 text-amber-950 border border-amber-100'
-                            : 'bg-black/60 text-amber-50/90 border border-white/10'
+                            : 'bg-black/65 text-amber-50/90 border border-white/10'
                         }`}
                       >
                         {owner?.id === humanId ? 'Tu' : (owner?.name ?? '')}
@@ -682,61 +753,74 @@ export function GameTable({
                 })}
               </AnimatePresence>
 
-              {/* Manual TRICK_RESULT Continue Banner */}
+              {/* Manual TRICK_RESULT Continue Banner — Centered in the Open Eye of the Card Ring */}
               <AnimatePresence>
                 {view.phase === 'TRICK_RESULT' && trickWinnerPlayer && (
-                  <motion.button
-                    type="button"
-                    initial={{ opacity: 0, y: 12, scale: 0.95 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 10 }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onAdvanceAfterTrick();
-                    }}
-                    className="absolute bottom-2.5 sm:bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 sm:px-5 py-2 rounded-full bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-[11px] sm:text-xs shadow-[0_8px_28px_rgba(0,0,0,0.6),0_0_22px_rgba(251,191,36,0.45)] border border-amber-100 whitespace-nowrap cursor-pointer"
-                  >
-                    <span className="hidden sm:inline">
-                      {trickWinnerPlayer.name} vince la presa · Clicca qui o premi Spazio per continuare
-                    </span>
-                    <span className="sm:hidden">
-                      {trickWinnerPlayer.name} vince · Tocca o premi Spazio
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                  </motion.button>
+                  <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 flex justify-center max-w-[56%] sm:max-w-[58%]">
+                    <motion.button
+                      type="button"
+                      initial={{ opacity: 0, scale: 0.92 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.92 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onAdvanceAfterTrick();
+                      }}
+                      className="pointer-events-auto flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-1 sm:py-2 rounded-2xl sm:rounded-full bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-[10px] sm:text-xs shadow-[0_8px_28px_rgba(0,0,0,0.65),0_0_22px_rgba(251,191,36,0.45)] border border-amber-100 max-w-full cursor-pointer"
+                    >
+                      <span className="hidden sm:inline-flex items-center gap-1.5 truncate">
+                        <span className="truncate">
+                          {trickWinnerPlayer.name} vince la presa · Clicca qui o premi Spazio
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                      </span>
+                      <span className="sm:hidden flex flex-col items-center leading-tight">
+                        <span className="truncate max-w-[104px]">
+                          {trickWinnerPlayer.name} vince
+                        </span>
+                        <span className="inline-flex items-center gap-0.5 text-[9px] font-bold opacity-85">
+                          Tocca
+                          <ArrowRight className="w-2.5 h-2.5 shrink-0" />
+                        </span>
+                      </span>
+                    </motion.button>
+                  </div>
                 )}
               </AnimatePresence>
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Opponents Positioned Around Oval Perimeter (Clockwise) */}
-        {orderedOpponents.map((player, idx) => {
-          const anchor = opponentAnchors[idx];
-          return (
-            <div
-              key={player.id}
-              style={{
-                position: 'absolute',
-                left: `${anchor.x}%`,
-                top: `${anchor.y}%`,
-                transform: 'translate(-50%, -50%)',
-                zIndex: view.turnPlayerId === player.id ? 26 : 18,
-              }}
-            >
-              <OpponentSeat
-                player={player}
-                isDealer={player.seatIndex === view.dealerSeatIndex}
-                isFirstOfHand={firstOfHandId === player.id}
-                isActiveTurn={view.turnPlayerId === player.id}
-                isTrickWinner={view.trickWinnerId === player.id}
-                isBlindRound={view.isBlindRound}
-                isSpectator={view.isSpectator}
-                dense={isDenseTable}
-              />
-            </div>
-          );
-        })}
+          {/* Opponents Positioned Around Wooden Oval Perimeter (Exact Same Polar Angles) */}
+          {orderedOpponents.map((player) => {
+            const polar = playerPolarMap.get(player.id) ?? { cos: 0, sin: -1 };
+            const seatLeft = 50 + radii.rxSeat * polar.cos;
+            const seatTop = 50 + radii.rySeat * polar.sin;
+            return (
+              <div
+                key={player.id}
+                style={{
+                  position: 'absolute',
+                  left: `${seatLeft}%`,
+                  top: `${seatTop}%`,
+                  transform: 'translate(-50%, -50%)',
+                  zIndex: view.turnPlayerId === player.id ? 26 : 18,
+                }}
+              >
+                <OpponentSeat
+                  player={player}
+                  isDealer={player.seatIndex === view.dealerSeatIndex}
+                  isFirstOfHand={firstOfHandId === player.id}
+                  isActiveTurn={view.turnPlayerId === player.id}
+                  isTrickWinner={view.trickWinnerId === player.id}
+                  isBlindRound={view.isBlindRound}
+                  isSpectator={view.isSpectator}
+                  dense={isDenseTable}
+                />
+              </div>
+            );
+          })}
+        </div>
       </main>
 
       {/* Human Player Dock — STRICTLY overflow-visible, zero scrollbars */}

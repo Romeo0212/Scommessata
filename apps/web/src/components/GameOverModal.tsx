@@ -29,7 +29,7 @@ export function GameOverModal({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-sm">
       <motion.div
         initial={{ opacity: 0, scale: 0.92, y: 18 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -54,7 +54,7 @@ export function GameOverModal({
           </p>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-4 sm:p-5 space-y-4">
           <div className="space-y-1.5">
             {ranking.map((player, idx) => {
               const isWinner = view.winnerIds.includes(player.id);
@@ -62,7 +62,7 @@ export function GameOverModal({
               return (
                 <div
                   key={player.id}
-                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border ${
+                  className={`flex items-center justify-between gap-2 px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl border ${
                     isWinner
                       ? 'bg-amber-400/15 border-amber-400/40'
                       : isHuman
@@ -70,21 +70,21 @@ export function GameOverModal({
                         : 'bg-black/20 border-white/5'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-6 text-center text-xs font-black text-amber-200/80">
+                  <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                    <span className="w-5 sm:w-6 text-center text-xs font-black text-amber-200/80 shrink-0">
                       {isWinner ? '1°' : `${idx + 1}°`}
                     </span>
-                    <span className={`font-semibold text-sm ${isHuman ? 'text-amber-200' : 'text-white'}`}>
+                    <span className={`font-semibold text-xs sm:text-sm truncate ${isHuman ? 'text-amber-200' : 'text-white'}`}>
                       {player.name}
                     </span>
                     {isWinner && isTie && (
-                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200">
+                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 shrink-0">
                         ex-aequo
                       </span>
                     )}
                   </div>
                   <span
-                    className={`font-extrabold tabular-nums text-sm ${
+                    className={`font-extrabold tabular-nums text-xs sm:text-sm shrink-0 whitespace-nowrap ${
                       player.lives <= 0 ? 'text-rose-300' : 'text-emerald-200'
                     }`}
                   >

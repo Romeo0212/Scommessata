@@ -88,8 +88,17 @@
 }
 
 .card-size-trick {
-  width: clamp(48px, min(12vw, 10.5dvh), 76px);
+  width: clamp(46px, min(11vw, 9.6dvh), 72px);
   aspect-ratio: 5 / 8;
+}
+
+.card-size-trick-dense {
+  width: clamp(38px, min(8.8vw, 7.4dvh), 56px);
+  aspect-ratio: 5 / 8;
+}
+
+.table-trick-78 .card-size-trick-dense {
+  width: clamp(34px, min(7.8vw, 6.7dvh), 52px);
 }
 
 .card-size-blind {
