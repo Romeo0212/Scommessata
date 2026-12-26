@@ -88,7 +88,7 @@ export function StatsModal({ onClose }: StatsModalProps) {
 
           {tab === 'friends' && stats.gamesPlayed === 0 && (
             <p className="text-xs text-center text-amber-100/65 bg-white/5 border border-white/10 rounded-xl px-3 py-2">
-              Le partite multiplayer con amici saranno disponibili nella prossima milestone.
+              Nessuna partita multiplayer registrata ancora. Crea o entra in una lobby privata per iniziare!
             </p>
           )}
 

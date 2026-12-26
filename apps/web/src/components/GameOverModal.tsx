@@ -2,12 +2,18 @@ import { motion } from 'framer-motion';
 import { BarChart3, Home, RotateCcw, Trophy } from 'lucide-react';
 import type { PlayerView } from '@scommessata/engine';
 
+export interface OnlineRematchMeta {
+  isHost: boolean;
+  hostName?: string;
+}
+
 interface GameOverModalProps {
   view: PlayerView;
   humanId: string;
   onRematch: () => void;
   onMenu: () => void;
   onOpenStats: () => void;
+  onlineRematch?: OnlineRematchMeta;
 }
 
 export function GameOverModal({
@@ -16,6 +22,7 @@ export function GameOverModal({
   onRematch,
   onMenu,
   onOpenStats,
+  onlineRematch,
 }: GameOverModalProps) {
   const winners = view.players.filter((p) => view.winnerIds.includes(p.id));
   const isTie = winners.length > 1;
@@ -96,14 +103,31 @@ export function GameOverModal({
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={onRematch}
-              className="col-span-2 flex items-center justify-center gap-2 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 font-extrabold text-sm shadow-lg transition cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" />
-              Rivincita
-            </button>
+            {onlineRematch ? (
+              onlineRematch.isHost ? (
+                <button
+                  type="button"
+                  onClick={onRematch}
+                  className="col-span-2 flex items-center justify-center gap-2 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 font-extrabold text-sm shadow-lg transition cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  Gioca ancora (Torna in Lobby)
+                </button>
+              ) : (
+                <div className="col-span-2 py-3 px-3 rounded-xl bg-black/25 border border-amber-200/15 text-center text-xs font-semibold text-amber-100/75">
+                  In attesa che l&apos;host ({onlineRematch.hostName ?? 'Host'}) torni in lobby…
+                </div>
+              )
+            ) : (
+              <button
+                type="button"
+                onClick={onRematch}
+                className="col-span-2 flex items-center justify-center gap-2 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 font-extrabold text-sm shadow-lg transition cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                Rivincita
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenStats}

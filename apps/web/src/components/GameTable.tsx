@@ -5,12 +5,14 @@ import {
   ArrowRight,
   Ban,
   BookOpen,
+  Bot,
   Eye,
   EyeOff,
   Heart,
   Repeat2,
   Skull,
   Sparkles,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
@@ -21,14 +23,33 @@ import {
   type EndConditionMode,
   type PlayerView,
   type PlayerViewEntry,
+  type RoomMember,
+  type RoomNotice,
+  type TrickPauseMode,
 } from '@scommessata/engine';
+import { CountdownRing, type TimerWindow } from './CountdownRing';
 import { PlayingCard } from './PlayingCard';
+
+export interface OnlineTableMeta {
+  roomCode: string;
+  isHost: boolean;
+  connectionStatus: 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
+  membersById: Record<string, RoomMember>;
+  trickPauseMode: TrickPauseMode;
+  clockOffsetMs: number;
+  turnTimer: TimerWindow | null;
+  trickTimer: TimerWindow | null;
+  notice: RoomNotice | null;
+  onDismissNotice: () => void;
+  onReplaceDisconnectedWithBot: (playerId: string) => void;
+}
 
 interface GameTableProps {
   view: PlayerView;
   humanId: string;
   skipToastMessage: string | null;
   isModalOpen: boolean;
+  online?: OnlineTableMeta;
   onDismissSkipToast: () => void;
   onSubmitBid: (bid: number) => void;
   onPlayCard: (cardId: CardId, aceChoice?: AceChoice) => void;
@@ -143,6 +164,13 @@ function OpponentSeat({
   isBlindRound,
   isSpectator,
   dense,
+  isMobile,
+  isOnline,
+  isDisconnected,
+  canReplaceWithBot,
+  turnTimer,
+  clockOffsetMs,
+  onReplaceWithBot,
 }: {
   player: PlayerViewEntry;
   isDealer: boolean;
@@ -152,6 +180,13 @@ function OpponentSeat({
   isBlindRound: boolean;
   isSpectator: boolean;
   dense: boolean;
+  isMobile?: boolean;
+  isOnline?: boolean;
+  isDisconnected?: boolean;
+  canReplaceWithBot?: boolean;
+  turnTimer?: TimerWindow | null;
+  clockOffsetMs?: number;
+  onReplaceWithBot?: () => void;
 }) {
   const showOpenCards = isBlindRound || isSpectator;
   const miniCardLimit = Math.min(player.cardCount, 5);
@@ -167,9 +202,11 @@ function OpponentSeat({
           ? 'bg-black/45 border-white/10 opacity-50'
           : isTrickWinner
             ? 'bg-amber-950/85 border-amber-300 ring-2 ring-amber-300/80 shadow-[0_0_24px_rgba(251,191,36,0.55)]'
-            : isActiveTurn
-              ? 'bg-[#103025]/92 border-amber-300 ring-2 ring-amber-300/85 shadow-[0_0_22px_rgba(251,191,36,0.48)] scale-[1.04]'
-              : 'bg-[#0b1b15]/88 border-amber-200/20 shadow-[0_8px_18px_rgba(0,0,0,0.45)]'
+            : isDisconnected
+              ? 'bg-rose-950/70 border-rose-400/55 shadow-[0_8px_18px_rgba(0,0,0,0.45)]'
+              : isActiveTurn
+                ? 'bg-[#103025]/92 border-amber-300 ring-2 ring-amber-300/85 shadow-[0_0_22px_rgba(251,191,36,0.48)] scale-[1.04]'
+                : 'bg-[#0b1b15]/88 border-amber-200/20 shadow-[0_8px_18px_rgba(0,0,0,0.45)]'
       }`}
     >
       {/* Dealer Chip (M) */}
@@ -193,9 +230,35 @@ function OpponentSeat({
       )}
 
       {/* Name */}
-      <p className="w-full text-center text-[10px] sm:text-xs font-bold text-amber-50 truncate leading-tight">
-        {player.name}
+      <p className="w-full text-center text-[10px] sm:text-xs font-bold text-amber-50 truncate leading-tight flex items-center justify-center gap-0.5">
+        {isOnline && player.isBot && (
+          <Bot className="w-2.5 h-2.5 text-emerald-300 shrink-0" aria-label="Bot" />
+        )}
+        <span className="truncate">{player.name}</span>
       </p>
+
+      {/* Disconnected status + discreet host-only bot replacement button */}
+      {isDisconnected && !player.eliminated && (
+        <div className="flex flex-col items-center gap-0.5">
+          <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[8px] sm:text-[9px] font-bold leading-tight">
+            <WifiOff className="w-2.5 h-2.5 shrink-0" />
+            Disconnesso
+          </span>
+          {canReplaceWithBot && onReplaceWithBot && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onReplaceWithBot();
+              }}
+              title="Sostituisci disconnesso con un bot"
+              className="px-1.5 py-[1px] rounded-full bg-amber-400/90 hover:bg-amber-300 text-amber-950 font-extrabold text-[8px] sm:text-[9px] leading-tight shadow transition cursor-pointer"
+            >
+              → Bot
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Lives + Tricks/Bid */}
       <div className="flex items-center justify-center gap-1 sm:gap-1.5 text-[9px] sm:text-[11px] font-bold leading-none">
@@ -226,6 +289,19 @@ function OpponentSeat({
             Pensa…
           </span>
         </div>
+      )}
+
+      {/* Countdown ring badge for active human opponent in online mode */}
+      {isActiveTurn && !player.isBot && !player.eliminated && turnTimer && (
+        <CountdownRing
+          deadlineMs={turnTimer.deadlineMs}
+          totalMs={turnTimer.totalMs}
+          clockOffsetMs={clockOffsetMs}
+          size={dense || isMobile ? 'sm' : 'md'}
+          urgentThresholdSec={5}
+          className="ring-1 ring-amber-300/45 shadow-[0_0_12px_rgba(0,0,0,0.6)]"
+          title={`Tempo rimasto per ${player.name}`}
+        />
       )}
 
       {/* Cards preview */}
@@ -324,6 +400,7 @@ export function GameTable({
   humanId,
   skipToastMessage,
   isModalOpen,
+  online,
   onDismissSkipToast,
   onSubmitBid,
   onPlayCard,
@@ -346,6 +423,9 @@ export function GameTable({
   const activeTurnPlayer = view.players.find((p) => p.id === view.turnPlayerId);
   const blindAcePlayer = view.players.find((p) => p.id === view.blindAcePlayerId);
   const trickWinnerPlayer = view.players.find((p) => p.id === view.trickWinnerId);
+  const activeActingPlayerId =
+    view.phase === 'BLIND_ACE_CHOICE' ? view.blindAcePlayerId : view.turnPlayerId;
+  const showDesktopDockTimer = Boolean((isHumanPlaying || isHumanBlindAce) && online?.turnTimer);
 
   const firstOfHandId = useMemo(() => {
     if (view.phase === 'PLAYING_TRICK' || view.phase === 'TRICK_RESULT') {
@@ -387,9 +467,11 @@ export function GameTable({
     }
   }, [isHumanPlaying, view.trickNumber, view.roundNumber]);
 
-  // Spacebar advances manual TRICK_RESULT pause
+  const canAdvanceTrickManually = !online || (online.trickPauseMode === 'host' && online.isHost);
+
+  // Spacebar advances manual TRICK_RESULT pause (or Host confirmation in online mode)
   useEffect(() => {
-    if (view.phase !== 'TRICK_RESULT' || isModalOpen) return undefined;
+    if (view.phase !== 'TRICK_RESULT' || isModalOpen || !canAdvanceTrickManually) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
@@ -400,7 +482,7 @@ export function GameTable({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [view.phase, isModalOpen, onAdvanceAfterTrick]);
+  }, [view.phase, isModalOpen, canAdvanceTrickManually, onAdvanceAfterTrick]);
 
   const handleHandCardClick = (card: Card) => {
     if (!isHumanPlaying) return;
@@ -485,6 +567,17 @@ export function GameTable({
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {online && (
+            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-black/35 border border-amber-300/30 text-[10px] sm:text-xs font-mono font-black tracking-widest text-amber-300">
+              {online.roomCode}
+            </span>
+          )}
+          {online && online.connectionStatus !== 'connected' && (
+            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-rose-950/75 border border-rose-400/50 text-[10px] font-bold text-rose-200 animate-pulse">
+              <WifiOff className="w-3 h-3" />
+              <span className="hidden sm:inline">Riconnessione…</span>
+            </span>
+          )}
           <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/28 border border-amber-200/12 text-[11px] text-amber-100/75">
             {END_MODE_LABELS[view.config.endMode]}
             {view.config.endMode === 'fixed_cycles' ? ` (${view.config.fixedCyclesCount})` : ''}
@@ -532,6 +625,34 @@ export function GameTable({
         )}
       </AnimatePresence>
 
+      {/* Floating Online Notice Toast (timeouts, disconnects, bot substitutions, host transfer) */}
+      <AnimatePresence>
+        {online?.notice && (
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            className={`fixed ${
+              skipToastMessage ? 'top-24' : 'top-12'
+            } left-1/2 -translate-x-1/2 z-40 max-w-md w-[92vw] flex items-center gap-2 px-3.5 py-1.5 rounded-2xl border shadow-2xl backdrop-blur-md ${
+              online.notice.kind === 'warning' || online.notice.kind === 'timeout'
+                ? 'bg-rose-950/92 border-rose-400/50 text-rose-100'
+                : 'bg-[#10261e]/95 border-amber-300/45 text-amber-100'
+            }`}
+          >
+            <p className="text-xs font-semibold leading-snug flex-1">{online.notice.message}</p>
+            <button
+              type="button"
+              onClick={online.onDismissNotice}
+              className="p-1 rounded-lg hover:bg-white/10 text-amber-200/70 hover:text-white transition cursor-pointer"
+              aria-label="Chiudi avviso"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Floating Spectator Badge (last_standing) */}
       {view.isSpectator && (
         <div className="fixed top-12 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-950/90 border border-sky-400/40 text-sky-100 text-[11px] font-semibold shadow-lg">
@@ -547,9 +668,13 @@ export function GameTable({
           {/* Oval Wooden-Bezel Table */}
           <div
             className={`table-wood-rail relative w-full h-full rounded-[46%] sm:rounded-[50%] transition-shadow ${
-              view.phase === 'TRICK_RESULT' ? 'cursor-pointer' : ''
+              view.phase === 'TRICK_RESULT' && canAdvanceTrickManually ? 'cursor-pointer' : ''
             }`}
-            onClick={view.phase === 'TRICK_RESULT' ? onAdvanceAfterTrick : undefined}
+            onClick={
+              view.phase === 'TRICK_RESULT' && canAdvanceTrickManually
+                ? onAdvanceAfterTrick
+                : undefined
+            }
           >
             <div className="table-felt-surface w-full h-full rounded-[44%] sm:rounded-[50%] flex items-center justify-center">
               {/* Inner Brass Inlay Line */}
@@ -587,9 +712,21 @@ export function GameTable({
                     className="relative z-20 w-[78%] max-w-[206px] sm:w-fit sm:max-w-[400px] sm:min-w-[280px] rounded-2xl bg-[#0a1c15]/92 border border-amber-300/45 px-3 py-3 sm:px-5 sm:py-4 shadow-[0_14px_38px_rgba(0,0,0,0.62)] backdrop-blur-md text-center space-y-2.5"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <p className="font-display text-sm sm:text-lg font-bold text-amber-100 leading-snug">
-                      Quante prese pensi di fare?
-                    </p>
+                    <div className="flex items-center justify-center gap-2.5">
+                      <p className="font-display text-sm sm:text-lg font-bold text-amber-100 leading-snug">
+                        Quante prese pensi di fare?
+                      </p>
+                      {online?.turnTimer && (
+                        <CountdownRing
+                          deadlineMs={online.turnTimer.deadlineMs}
+                          totalMs={online.turnTimer.totalMs}
+                          clockOffsetMs={online.clockOffsetMs}
+                          size="md"
+                          urgentThresholdSec={5}
+                          title="Tempo per scommettere"
+                        />
+                      )}
+                    </div>
                     <div
                       className={
                         useMobileBidGrid
@@ -647,9 +784,9 @@ export function GameTable({
                     className="relative z-20 w-[92%] max-w-[360px] rounded-2xl bg-[#0a1c15]/95 border border-amber-300/60 p-3.5 sm:p-4 shadow-2xl text-center space-y-2.5"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <div className="flex items-center justify-center gap-1.5 text-amber-300 font-display font-bold text-sm sm:text-base">
+                    <div className="flex items-center justify-center gap-2 text-amber-300 font-display font-bold text-sm sm:text-base">
                       <Sparkles className="w-4 h-4 shrink-0" />
-                      Asso di Denari alla cieca
+                      <span>Asso di Denari alla cieca</span>
                     </div>
                     <p className="text-[11px] sm:text-xs text-amber-100/80">
                       Scommessa: <strong>{humanPlayer.bid}</strong> · Scegli il valore:
@@ -753,37 +890,61 @@ export function GameTable({
                 })}
               </AnimatePresence>
 
-              {/* Manual TRICK_RESULT Continue Banner — Centered in the Open Eye of the Card Ring */}
+              {/* TRICK_RESULT Banner — Centered in the Open Eye of the Card Ring */}
               <AnimatePresence>
                 {view.phase === 'TRICK_RESULT' && trickWinnerPlayer && (
                   <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 flex justify-center max-w-[56%] sm:max-w-[58%]">
-                    <motion.button
-                      type="button"
-                      initial={{ opacity: 0, scale: 0.92 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.92 }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onAdvanceAfterTrick();
-                      }}
-                      className="pointer-events-auto flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-1 sm:py-2 rounded-2xl sm:rounded-full bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-[10px] sm:text-xs shadow-[0_8px_28px_rgba(0,0,0,0.65),0_0_22px_rgba(251,191,36,0.45)] border border-amber-100 max-w-full cursor-pointer"
-                    >
-                      <span className="hidden sm:inline-flex items-center gap-1.5 truncate">
+                    {canAdvanceTrickManually ? (
+                      <motion.button
+                        type="button"
+                        initial={{ opacity: 0, scale: 0.92 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.92 }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAdvanceAfterTrick();
+                        }}
+                        className="pointer-events-auto flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-1 sm:py-2 rounded-2xl sm:rounded-full bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-[10px] sm:text-xs shadow-[0_8px_28px_rgba(0,0,0,0.65),0_0_22px_rgba(251,191,36,0.45)] border border-amber-100 max-w-full cursor-pointer"
+                      >
+                        <span className="hidden sm:inline-flex items-center gap-1.5 truncate">
+                          <span className="truncate">
+                            {trickWinnerPlayer.name} vince la presa · Clicca qui o premi Spazio
+                          </span>
+                          <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                        </span>
+                        <span className="sm:hidden flex flex-col items-center leading-tight">
+                          <span className="truncate max-w-[104px]">
+                            {trickWinnerPlayer.name} vince
+                          </span>
+                          <span className="inline-flex items-center gap-0.5 text-[9px] font-bold opacity-85">
+                            Tocca
+                            <ArrowRight className="w-2.5 h-2.5 shrink-0" />
+                          </span>
+                        </span>
+                      </motion.button>
+                    ) : (
+                      <motion.div
+                        initial={{ opacity: 0, scale: 0.92 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.92 }}
+                        className="flex items-center justify-center gap-2 px-3 sm:px-4 py-1.5 rounded-2xl sm:rounded-full bg-[#0a1c15]/94 border border-amber-300/60 text-amber-200 font-extrabold text-[10px] sm:text-xs shadow-[0_8px_28px_rgba(0,0,0,0.65)] max-w-full"
+                      >
+                        {online?.trickTimer && (
+                          <CountdownRing
+                            deadlineMs={online.trickTimer.deadlineMs}
+                            totalMs={online.trickTimer.totalMs}
+                            clockOffsetMs={online.clockOffsetMs}
+                            size="sm"
+                            urgentThresholdSec={0}
+                            title="Prossima presa"
+                          />
+                        )}
                         <span className="truncate">
-                          {trickWinnerPlayer.name} vince la presa · Clicca qui o premi Spazio
-                        </span>
-                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                      </span>
-                      <span className="sm:hidden flex flex-col items-center leading-tight">
-                        <span className="truncate max-w-[104px]">
                           {trickWinnerPlayer.name} vince
+                          {online?.trickPauseMode === 'host' ? ' · Attesa Host' : ''}
                         </span>
-                        <span className="inline-flex items-center gap-0.5 text-[9px] font-bold opacity-85">
-                          Tocca
-                          <ArrowRight className="w-2.5 h-2.5 shrink-0" />
-                        </span>
-                      </span>
-                    </motion.button>
+                      </motion.div>
+                    )}
                   </div>
                 )}
               </AnimatePresence>
@@ -796,6 +957,10 @@ export function GameTable({
             const polar = playerPolarMap.get(player.id) ?? { cos: 0, sin: -1 };
             const seatLeft = 50 + radii.rxSeat * polar.cos;
             const seatTop = 50 + radii.rySeat * polar.sin;
+            const member = online?.membersById[player.id];
+            const isDisconnected = Boolean(online && member && !member.isBot && !member.connected);
+            const canReplaceWithBot = Boolean(online?.isHost && isDisconnected);
+            const isOpponentActiveTurn = activeActingPlayerId === player.id;
             return (
               <div
                 key={player.id}
@@ -804,18 +969,29 @@ export function GameTable({
                   left: `${seatLeft}%`,
                   top: `${seatTop}%`,
                   transform: 'translate(-50%, -50%)',
-                  zIndex: view.turnPlayerId === player.id ? 26 : 18,
+                  zIndex: isOpponentActiveTurn ? 26 : 18,
                 }}
               >
                 <OpponentSeat
                   player={player}
                   isDealer={player.seatIndex === view.dealerSeatIndex}
                   isFirstOfHand={firstOfHandId === player.id}
-                  isActiveTurn={view.turnPlayerId === player.id}
+                  isActiveTurn={isOpponentActiveTurn}
                   isTrickWinner={view.trickWinnerId === player.id}
                   isBlindRound={view.isBlindRound}
                   isSpectator={view.isSpectator}
                   dense={isDenseTable}
+                  isMobile={isMobile}
+                  isOnline={Boolean(online)}
+                  isDisconnected={isDisconnected}
+                  canReplaceWithBot={canReplaceWithBot}
+                  turnTimer={isOpponentActiveTurn ? online?.turnTimer : null}
+                  clockOffsetMs={online?.clockOffsetMs}
+                  onReplaceWithBot={
+                    canReplaceWithBot
+                      ? () => online?.onReplaceDisconnectedWithBot(player.id)
+                      : undefined
+                  }
                 />
               </div>
             );
@@ -857,6 +1033,17 @@ export function GameTable({
                   Il tuo turno
                 </span>
               )}
+              {(isHumanPlaying || isHumanBlindAce) && online?.turnTimer && (
+                <CountdownRing
+                  deadlineMs={online.turnTimer.deadlineMs}
+                  totalMs={online.turnTimer.totalMs}
+                  clockOffsetMs={online.clockOffsetMs}
+                  size="md"
+                  urgentThresholdSec={5}
+                  className="sm:hidden"
+                  title="Il tuo tempo rimasto"
+                />
+              )}
             </div>
             <div className="flex items-center gap-2 sm:gap-3 font-bold shrink-0">
               <span className="inline-flex items-center gap-1 text-rose-300 tabular-nums">
@@ -874,105 +1061,128 @@ export function GameTable({
           </div>
 
           {/* Human Cards — ZERO Scrollbars, Responsive Fan Overlap */}
-          {view.isBlindRound && humanPlayer.cardCount > 0 && !humanPlayer.eliminated ? (
-            <div className="flex flex-col items-center gap-1 py-0.5 overflow-visible">
-              <PlayingCard
-                card={blindOwnCard}
-                faceDown={blindOwnFaceDown}
-                flip3D={blindOwnCard !== null}
-                size="blind"
-                aceChoice={
-                  view.phase === 'TRICK_RESULT'
-                    ? view.currentTrick.find((c) => c.playerId === humanId)?.aceChoice
-                    : undefined
-                }
-              />
-              <span className="text-[10px] font-medium text-amber-100/65">
-                {blindOwnFaceDown
-                  ? 'Coperta finché tutti non scommettono'
-                  : 'Carta rivelata!'}
-              </span>
-            </div>
-          ) : humanPlayer.visibleHand.length > 0 ? (
-            <div className="relative w-full flex items-end justify-center pt-1.5 pb-0.5 overflow-visible">
-              <div className="flex items-end justify-center -space-x-3 sm:-space-x-2 md:-space-x-1 overflow-visible">
-                {humanPlayer.visibleHand.map((card, idx) => {
-                  if (!card) {
-                    return (
-                      <PlayingCard
-                        key={`human_hidden_${idx}`}
-                        card={null}
-                        faceDown
-                        size="hand"
-                      />
-                    );
-                  }
-                  const total = humanPlayer.visibleHand.length;
-                  const middle = (total - 1) / 2;
-                  const offset = idx - middle;
-                  const angle = offset * 3.5;
-                  const liftY = Math.abs(offset) * 3.5;
-                  const isSelectedAce = selectedAceCardId === card.id;
-                  const isAce = isAceOfDenari(card);
-
-                  return (
-                    <motion.div
-                      key={card.id}
-                      layout
-                      initial={{ opacity: 0, y: 20, scale: 0.92 }}
-                      animate={{
-                        opacity: 1,
-                        y: isSelectedAce ? -12 : liftY,
-                        rotate: isSelectedAce ? 0 : angle,
-                        scale: isSelectedAce ? 1.05 : 1,
-                        zIndex: isSelectedAce ? 35 : idx + 1,
-                      }}
-                      whileHover={
-                        isHumanPlaying
-                          ? { y: -14, rotate: 0, scale: 1.06, zIndex: 40 }
-                          : undefined
-                      }
-                      transition={{ type: 'spring', stiffness: 280, damping: 22 }}
-                      className="relative overflow-visible"
-                    >
-                      {/* Inline Ace of Denari Choice Popover */}
-                      <AnimatePresence>
-                        {isAce && isSelectedAce && isHumanPlaying && (
-                          <motion.div
-                            initial={{ opacity: 0, y: 6, scale: 0.92 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: 6, scale: 0.92 }}
-                            className="absolute -top-[74px] left-1/2 -translate-x-1/2 z-50 flex flex-col gap-1 p-1.5 rounded-xl bg-[#0d221a]/96 border border-amber-300/75 shadow-2xl min-w-[120px]"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handlePlayAceChoice(card.id, 'HIGH')}
-                              className="px-2.5 py-1.5 rounded-lg bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-black text-[11px] transition cursor-pointer whitespace-nowrap"
-                            >
-                              Massima (+)
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handlePlayAceChoice(card.id, 'LOW')}
-                              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-500/70 font-black text-[11px] transition cursor-pointer whitespace-nowrap"
-                            >
-                              Minima (−)
-                            </button>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-
-                      <PlayingCard
-                        card={card}
-                        size="hand"
-                        interactive={isHumanPlaying}
-                        selected={isSelectedAce}
-                        onClick={() => handleHandCardClick(card)}
-                      />
-                    </motion.div>
-                  );
-                })}
+          {(view.isBlindRound && humanPlayer.cardCount > 0 && !humanPlayer.eliminated) ||
+          humanPlayer.visibleHand.length > 0 ? (
+            <div className="relative w-full flex items-center justify-center sm:grid sm:grid-cols-[1fr_auto_1fr] sm:items-center overflow-visible">
+              {/* Desktop Turn Timer — large 54px ring beside the left side of the hand */}
+              <div className="hidden sm:flex items-center justify-end pr-4 md:pr-6">
+                {showDesktopDockTimer && online?.turnTimer && (
+                  <CountdownRing
+                    deadlineMs={online.turnTimer.deadlineMs}
+                    totalMs={online.turnTimer.totalMs}
+                    clockOffsetMs={online.clockOffsetMs}
+                    size="lg"
+                    urgentThresholdSec={5}
+                    className="ring-1 ring-amber-300/40 shadow-[0_0_18px_rgba(0,0,0,0.55)]"
+                    title="Il tuo tempo rimasto"
+                  />
+                )}
               </div>
+
+              {view.isBlindRound && humanPlayer.cardCount > 0 && !humanPlayer.eliminated ? (
+                <div className="flex flex-col items-center gap-1 py-0.5 overflow-visible">
+                  <PlayingCard
+                    card={blindOwnCard}
+                    faceDown={blindOwnFaceDown}
+                    flip3D={blindOwnCard !== null}
+                    size="blind"
+                    aceChoice={
+                      view.phase === 'TRICK_RESULT'
+                        ? view.currentTrick.find((c) => c.playerId === humanId)?.aceChoice
+                        : undefined
+                    }
+                  />
+                  <span className="text-[10px] font-medium text-amber-100/65">
+                    {blindOwnFaceDown
+                      ? 'Coperta finché tutti non scommettono'
+                      : 'Carta rivelata!'}
+                  </span>
+                </div>
+              ) : (
+                <div className="relative flex items-end justify-center pt-1.5 pb-0.5 overflow-visible">
+                  <div className="flex items-end justify-center -space-x-3 sm:-space-x-2 md:-space-x-1 overflow-visible">
+                    {humanPlayer.visibleHand.map((card, idx) => {
+                      if (!card) {
+                        return (
+                          <PlayingCard
+                            key={`human_hidden_${idx}`}
+                            card={null}
+                            faceDown
+                            size="hand"
+                          />
+                        );
+                      }
+                      const total = humanPlayer.visibleHand.length;
+                      const middle = (total - 1) / 2;
+                      const offset = idx - middle;
+                      const angle = offset * 3.5;
+                      const liftY = Math.abs(offset) * 3.5;
+                      const isSelectedAce = selectedAceCardId === card.id;
+                      const isAce = isAceOfDenari(card);
+
+                      return (
+                        <motion.div
+                          key={card.id}
+                          layout
+                          initial={{ opacity: 0, y: 20, scale: 0.92 }}
+                          animate={{
+                            opacity: 1,
+                            y: isSelectedAce ? -12 : liftY,
+                            rotate: isSelectedAce ? 0 : angle,
+                            scale: isSelectedAce ? 1.05 : 1,
+                            zIndex: isSelectedAce ? 35 : idx + 1,
+                          }}
+                          whileHover={
+                            isHumanPlaying
+                              ? { y: -14, rotate: 0, scale: 1.06, zIndex: 40 }
+                              : undefined
+                          }
+                          transition={{ type: 'spring', stiffness: 280, damping: 22 }}
+                          className="relative overflow-visible"
+                        >
+                          {/* Inline Ace of Denari Choice Popover */}
+                          <AnimatePresence>
+                            {isAce && isSelectedAce && isHumanPlaying && (
+                              <motion.div
+                                initial={{ opacity: 0, y: 6, scale: 0.92 }}
+                                animate={{ opacity: 1, y: 0, scale: 1 }}
+                                exit={{ opacity: 0, y: 6, scale: 0.92 }}
+                                className="absolute -top-[74px] left-1/2 -translate-x-1/2 z-50 flex flex-col gap-1 p-1.5 rounded-xl bg-[#0d221a]/96 border border-amber-300/75 shadow-2xl min-w-[120px]"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handlePlayAceChoice(card.id, 'HIGH')}
+                                  className="px-2.5 py-1.5 rounded-lg bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-black text-[11px] transition cursor-pointer whitespace-nowrap"
+                                >
+                                  Massima (+)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handlePlayAceChoice(card.id, 'LOW')}
+                                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-500/70 font-black text-[11px] transition cursor-pointer whitespace-nowrap"
+                                >
+                                  Minima (−)
+                                </button>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+
+                          <PlayingCard
+                            card={card}
+                            size="hand"
+                            interactive={isHumanPlaying}
+                            selected={isSelectedAce}
+                            onClick={() => handleHandCardClick(card)}
+                          />
+                        </motion.div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Right spacer to keep the card fan mathematically centered on desktop */}
+              <div className="hidden sm:block" aria-hidden="true" />
             </div>
           ) : (
             <div className="py-3 text-xs text-amber-100/50 font-medium">

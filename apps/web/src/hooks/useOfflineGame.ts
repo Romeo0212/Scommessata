@@ -50,7 +50,7 @@ function buildMatchPlayers(prefs: StoredMatchPreferences): PlayerSetup[] {
       id: `bot_${i + 1}`,
       name: BOT_NAMES[i % BOT_NAMES.length],
       isBot: true,
-      botDifficulty: prefs.botDifficulty,
+      botDifficulty: prefs.botDifficulties?.[i] ?? prefs.botDifficulty,
     });
   }
 
@@ -101,6 +101,7 @@ export function useOfflineGame(options: UseOfflineGameOptions = {}): UseOfflineG
       initialLives: prefs.initialLives,
       endMode: prefs.endMode,
       fixedCyclesCount: prefs.fixedCyclesCount,
+      botDifficulty: prefs.botDifficulty,
     });
     recordedRoundsRef.current = new Set();
     recordedGameOverRef.current = false;

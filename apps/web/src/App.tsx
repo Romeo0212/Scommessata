@@ -1,17 +1,36 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
+import {
+  isValidRoomCode,
+  normalizeRoomCode,
+  type RoomMember,
+} from '@scommessata/engine';
 import { GameOverModal } from './components/GameOverModal';
 import { GameTable } from './components/GameTable';
+import { LobbyScreen } from './components/LobbyScreen';
 import { RoundSummaryModal } from './components/RoundSummaryModal';
 import { RulesModal } from './components/RulesModal';
-import { SetupScreen } from './components/SetupScreen';
+import { SetupScreen, type SetupTab } from './components/SetupScreen';
 import { StatsModal } from './components/StatsModal';
 import { HUMAN_PLAYER_ID, useOfflineGame } from './hooks/useOfflineGame';
+import { useOnlineGame } from './hooks/useOnlineGame';
+import { loadActiveOnlineSession } from './online/sessionToken';
 import {
   loadLocalStore,
   savePreferences,
   type StoredMatchPreferences,
 } from './storage/statsStorage';
+
+function getInitialRoomFromUrl(): string {
+  try {
+    const param = new URLSearchParams(window.location.search).get('room');
+    if (!param) return '';
+    const normalized = normalizeRoomCode(param);
+    return isValidRoomCode(normalized) ? normalized : '';
+  } catch {
+    return '';
+  }
+}
 
 export function App() {
   const [preferences, setPreferences] = useState<StoredMatchPreferences>(
@@ -20,58 +39,209 @@ export function App() {
   const [showStats, setShowStats] = useState(false);
   const [showRules, setShowRules] = useState(false);
 
-  // Offline mode pauses manually on TRICK_RESULT (click or Spacebar).
-  // Milestone 2 multiplayer lobbies can pass a numeric auto-advance timer here.
-  const game = useOfflineGame({ trickResultAutoAdvanceMs: null });
+  const initialUrlRoom = useMemo(() => getInitialRoomFromUrl(), []);
+  const initialSetupTab: SetupTab = initialUrlRoom ? 'join' : 'offline';
 
-  const handleStartMatch = (prefs: StoredMatchPreferences) => {
+  // Offline mode pauses manually on TRICK_RESULT (click or Spacebar).
+  const offline = useOfflineGame({ trickResultAutoAdvanceMs: null });
+  const online = useOnlineGame();
+
+  // Seamless F5 reload reconnect into the active online room (if any)
+  const autoReconnectDoneRef = useRef(false);
+  useEffect(() => {
+    if (autoReconnectDoneRef.current) return;
+    autoReconnectDoneRef.current = true;
+    const activeSession = loadActiveOnlineSession();
+    if (activeSession && isValidRoomCode(activeSession.roomCode)) {
+      online.joinRoom(activeSession.roomCode, activeSession.nickname);
+    }
+  }, [online.joinRoom]);
+
+  const handleStartOffline = (prefs: StoredMatchPreferences) => {
     setPreferences(prefs);
     savePreferences(prefs);
-    game.startMatch(prefs);
+    offline.startMatch(prefs);
   };
+
+  const handleCreateLobby = (nickname: string) => {
+    const safeName = nickname.trim() || 'Ospite';
+    const nextPrefs = { ...preferences, nickname: safeName };
+    setPreferences(nextPrefs);
+    savePreferences(nextPrefs);
+    online.createRoom(safeName);
+  };
+
+  const handleJoinLobby = (roomCode: string, nickname: string) => {
+    const safeName = nickname.trim() || 'Ospite';
+    const nextPrefs = { ...preferences, nickname: safeName };
+    setPreferences(nextPrefs);
+    savePreferences(nextPrefs);
+    online.joinRoom(roomCode, safeName);
+  };
+
+  const isOnlineLobby = online.room?.status === 'LOBBY';
+  const isOnlinePlaying = Boolean(online.room?.status === 'PLAYING' && online.view);
+  const isOfflinePlaying = Boolean(offline.view);
+
+  const onlineMembersById = useMemo(() => {
+    const map: Record<string, RoomMember> = {};
+    for (const m of online.room?.members ?? []) {
+      map[m.id] = m;
+    }
+    return map;
+  }, [online.room?.members]);
+
+  const onlineHostName = online.room?.hostId
+    ? onlineMembersById[online.room.hostId]?.name
+    : undefined;
+
+  const onlineLoading =
+    !online.room &&
+    (online.connectionStatus === 'connecting' || online.connectionStatus === 'reconnecting');
 
   return (
     <div className="h-[100dvh] w-full overflow-hidden text-amber-50">
-      {!game.view ? (
+      {!isOnlineLobby && !isOnlinePlaying && !isOfflinePlaying && (
         <SetupScreen
           initialPreferences={preferences}
-          onStart={handleStartMatch}
+          initialTab={initialSetupTab}
+          initialRoomCode={initialUrlRoom}
+          inviteBanner={Boolean(initialUrlRoom)}
+          onlineLoading={onlineLoading}
+          onlineError={online.errorMessage}
+          onClearOnlineError={online.clearError}
+          onStart={handleStartOffline}
+          onCreateLobby={handleCreateLobby}
+          onJoinLobby={handleJoinLobby}
           onOpenStats={() => setShowStats(true)}
           onOpenRules={() => setShowRules(true)}
         />
-      ) : (
+      )}
+
+      {isOnlineLobby && online.room && (
+        <LobbyScreen
+          room={online.room}
+          playerId={online.playerId}
+          isHost={online.isHost}
+          connectionStatus={
+            online.connectionStatus === 'idle' ? 'disconnected' : online.connectionStatus
+          }
+          notice={online.notice}
+          onDismissNotice={online.dismissNotice}
+          onUpdateSettings={online.updateSettings}
+          onAddBot={online.addBot}
+          onRemoveBot={online.removeBot}
+          onSetBotDifficulty={online.setBotDifficulty}
+          onRemoveDisconnected={online.removeDisconnected}
+          onStartGame={online.startGame}
+          onOpenRules={() => setShowRules(true)}
+          onLeave={online.exitToMenu}
+        />
+      )}
+
+      {isOfflinePlaying && offline.view && (
         <GameTable
-          view={game.view}
+          view={offline.view}
           humanId={HUMAN_PLAYER_ID}
-          skipToastMessage={game.skipToastMessage}
+          skipToastMessage={offline.skipToastMessage}
           isModalOpen={showStats || showRules}
-          onDismissSkipToast={game.dismissSkipToast}
-          onSubmitBid={game.submitBid}
-          onPlayCard={game.playCard}
-          onChooseBlindAce={game.chooseBlindAce}
-          onAdvanceAfterTrick={game.advanceAfterTrick}
+          onDismissSkipToast={offline.dismissSkipToast}
+          onSubmitBid={offline.submitBid}
+          onPlayCard={offline.playCard}
+          onChooseBlindAce={offline.chooseBlindAce}
+          onAdvanceAfterTrick={offline.advanceAfterTrick}
           onOpenRules={() => setShowRules(true)}
-          onExit={game.exitToMenu}
+          onExit={offline.exitToMenu}
         />
       )}
 
-      {/* Round Summary Modal */}
-      {game.view && game.view.phase === 'ROUND_SUMMARY' && game.view.lastRoundSummary && (
-        <RoundSummaryModal
-          summary={game.view.lastRoundSummary}
-          humanId={HUMAN_PLAYER_ID}
-          onContinue={game.advanceAfterRound}
+      {isOnlinePlaying && online.room && online.view && online.playerId && (
+        <GameTable
+          view={online.view}
+          humanId={online.playerId}
+          skipToastMessage={online.skipToastMessage}
+          isModalOpen={showStats || showRules}
+          online={{
+            roomCode: online.room.roomCode,
+            isHost: online.isHost,
+            connectionStatus:
+              online.connectionStatus === 'idle' ? 'disconnected' : online.connectionStatus,
+            membersById: onlineMembersById,
+            trickPauseMode: online.room.settings.trickPauseMode,
+            clockOffsetMs: online.clockOffsetMs,
+            turnTimer: online.turnTimer,
+            trickTimer: online.trickTimer,
+            notice: online.notice,
+            onDismissNotice: online.dismissNotice,
+            onReplaceDisconnectedWithBot: online.replaceDisconnectedWithBot,
+          }}
+          onDismissSkipToast={online.dismissSkipToast}
+          onSubmitBid={online.submitBid}
+          onPlayCard={online.playCard}
+          onChooseBlindAce={online.chooseBlindAce}
+          onAdvanceAfterTrick={online.advanceAfterTrick}
+          onOpenRules={() => setShowRules(true)}
+          onExit={online.exitToMenu}
         />
       )}
 
-      {/* Game Over Modal */}
-      {game.view && game.view.phase === 'GAME_OVER' && (
+      {/* Offline Round Summary */}
+      {isOfflinePlaying &&
+        offline.view &&
+        offline.view.phase === 'ROUND_SUMMARY' &&
+        offline.view.lastRoundSummary && (
+          <RoundSummaryModal
+            summary={offline.view.lastRoundSummary}
+            humanId={HUMAN_PLAYER_ID}
+            onContinue={offline.advanceAfterRound}
+          />
+        )}
+
+      {/* Online Round Summary */}
+      {isOnlinePlaying &&
+        online.room &&
+        online.view &&
+        online.playerId &&
+        online.view.phase === 'ROUND_SUMMARY' &&
+        online.view.lastRoundSummary && (
+          <RoundSummaryModal
+            summary={online.view.lastRoundSummary}
+            humanId={online.playerId}
+            onContinue={online.advanceAfterRound}
+            onlineReady={{
+              hasClickedReady: online.room.readyHumanIds.includes(online.playerId),
+              readyCount: online.room.readyHumanIds.length,
+              requiredCount: online.room.requiredReadyHumanIds.length,
+              remainingSeconds: online.roundSummaryRemainingSeconds,
+              timer: online.roundSummaryTimer,
+              clockOffsetMs: online.clockOffsetMs,
+            }}
+          />
+        )}
+
+      {/* Offline Game Over */}
+      {isOfflinePlaying && offline.view && offline.view.phase === 'GAME_OVER' && (
         <GameOverModal
-          view={game.view}
+          view={offline.view}
           humanId={HUMAN_PLAYER_ID}
-          onRematch={game.rematch}
-          onMenu={game.exitToMenu}
+          onRematch={offline.rematch}
+          onMenu={offline.exitToMenu}
           onOpenStats={() => setShowStats(true)}
+        />
+      )}
+
+      {/* Online Game Over */}
+      {isOnlinePlaying && online.view && online.playerId && online.view.phase === 'GAME_OVER' && (
+        <GameOverModal
+          view={online.view}
+          humanId={online.playerId}
+          onRematch={online.rematch}
+          onMenu={online.exitToMenu}
+          onOpenStats={() => setShowStats(true)}
+          onlineRematch={{
+            isHost: online.isHost,
+            hostName: onlineHostName,
+          }}
         />
       )}
 

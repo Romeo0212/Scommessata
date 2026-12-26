@@ -13,6 +13,7 @@
     "@scommessata/engine": "*",
     "framer-motion": "^12.12.1",
     "lucide-react": "^0.511.0",
+    "partysocket": "^1.1.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

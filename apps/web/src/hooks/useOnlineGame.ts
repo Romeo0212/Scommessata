@@ -1,0 +1,549 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import PartySocket from 'partysocket';
+import {
+  generateRoomCode,
+  isValidRoomCode,
+  normalizeRoomCode,
+  type AceChoice,
+  type BotDifficulty,
+  type CardId,
+  type ClientMessage,
+  type LobbySettings,
+  type PlayerView,
+  type RoomNotice,
+  type RoomSnapshot,
+  type ServerMessage,
+} from '@scommessata/engine';
+import type { TimerWindow } from '../components/CountdownRing';
+import { recordGameResult, recordRoundStat } from '../storage/statsStorage';
+import {
+  clearActiveOnlineSession,
+  getServerHost,
+  resolveSessionToken,
+  saveActiveOnlineSession,
+} from '../online/sessionToken';
+
+export type ConnectionStatus =
+  | 'idle'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'disconnected';
+
+interface ActiveConnectionTarget {
+  roomCode: string;
+  nickname: string;
+  intent: 'create' | 'join';
+}
+
+export interface UseOnlineGameResult {
+  // Same core gameplay interface as useOfflineGame
+  view: PlayerView | null;
+  skipToastMessage: string | null;
+  dismissSkipToast: () => void;
+  submitBid: (bid: number) => void;
+  playCard: (cardId: CardId, aceChoice?: AceChoice) => void;
+  chooseBlindAce: (aceChoice: AceChoice) => void;
+  advanceAfterTrick: () => void;
+  advanceAfterRound: () => void;
+  rematch: () => void;
+  exitToMenu: () => void;
+
+  // Online-specific state and controls
+  room: RoomSnapshot | null;
+  playerId: string | null;
+  isHost: boolean;
+  connectionStatus: ConnectionStatus;
+  errorMessage: string | null;
+  clearError: () => void;
+  notice: RoomNotice | null;
+  dismissNotice: () => void;
+  turnRemainingSeconds: number | null;
+  trickRemainingSeconds: number | null;
+  roundSummaryRemainingSeconds: number | null;
+  clockOffsetMs: number;
+  turnTimer: TimerWindow | null;
+  trickTimer: TimerWindow | null;
+  roundSummaryTimer: TimerWindow | null;
+  createRoom: (nickname: string) => void;
+  joinRoom: (roomCode: string, nickname: string) => void;
+  updateSettings: (settings: Partial<LobbySettings>) => void;
+  addBot: () => void;
+  removeBot: (botId: string) => void;
+  setBotDifficulty: (botId: string, difficulty: BotDifficulty) => void;
+  removeDisconnected: (playerId: string) => void;
+  startGame: () => void;
+  replaceDisconnectedWithBot: (playerId: string) => void;
+}
+
+function setUrlRoomParam(roomCode: string | null): void {
+  try {
+    const url = new URL(window.location.href);
+    if (roomCode) {
+      url.searchParams.set('room', roomCode);
+    } else {
+      url.searchParams.delete('room');
+    }
+    window.history.replaceState({}, '', url.toString());
+  } catch {
+    // Ignore history API errors
+  }
+}
+
+function computeRemainingSeconds(
+  deadlineMs: number | null,
+  clockOffsetMs: number,
+): number | null {
+  if (deadlineMs === null) return null;
+  const serverNow = Date.now() + clockOffsetMs;
+  return Math.max(0, Math.ceil((deadlineMs - serverNow) / 1000));
+}
+
+export function useOnlineGame(): UseOnlineGameResult {
+  const [target, setTarget] = useState<ActiveConnectionTarget | null>(null);
+  const [room, setRoom] = useState<RoomSnapshot | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('idle');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [notice, setNotice] = useState<RoomNotice | null>(null);
+  const [skipToastMessage, setSkipToastMessage] = useState<string | null>(null);
+
+  const [turnRemainingSeconds, setTurnRemainingSeconds] = useState<number | null>(null);
+  const [trickRemainingSeconds, setTrickRemainingSeconds] = useState<number | null>(null);
+  const [roundSummaryRemainingSeconds, setRoundSummaryRemainingSeconds] = useState<number | null>(
+    null,
+  );
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+
+  const socketRef = useRef<PartySocket | null>(null);
+  const intentRef = useRef<'create' | 'join'>('join');
+  const hasJoinedOnceRef = useRef(false);
+  const clockOffsetRef = useRef(0);
+  const noticeTimerRef = useRef<number | null>(null);
+  const skipToastRoundRef = useRef<number | null>(null);
+
+  // Stats deduplication keyed by roomCode + match lifecycle
+  const statsSessionIdRef = useRef<string>('');
+  const recordedRoundsRef = useRef<Set<string>>(new Set());
+  const recordedGameOverRef = useRef<boolean>(false);
+
+  const send = useCallback((message: ClientMessage) => {
+    const socket = socketRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify(message));
+  }, []);
+
+  const clearError = useCallback(() => setErrorMessage(null), []);
+
+  const dismissNotice = useCallback(() => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+    setNotice(null);
+  }, []);
+
+  const dismissSkipToast = useCallback(() => {
+    setSkipToastMessage(null);
+  }, []);
+
+  const resetMatchStatsTracking = useCallback((roomCode: string) => {
+    statsSessionIdRef.current = `${roomCode}_${Date.now()}`;
+    recordedRoundsRef.current = new Set();
+    recordedGameOverRef.current = false;
+    skipToastRoundRef.current = null;
+  }, []);
+
+  const createRoom = useCallback(
+    (nickname: string) => {
+      const code = generateRoomCode();
+      const safeName = nickname.trim() || 'Ospite';
+      setErrorMessage(null);
+      setNotice(null);
+      setRoom(null);
+      setSkipToastMessage(null);
+      intentRef.current = 'create';
+      hasJoinedOnceRef.current = false;
+      resetMatchStatsTracking(code);
+      setConnectionStatus('connecting');
+      setTarget({ roomCode: code, nickname: safeName, intent: 'create' });
+    },
+    [resetMatchStatsTracking],
+  );
+
+  const joinRoom = useCallback(
+    (rawCode: string, nickname: string) => {
+      const code = normalizeRoomCode(rawCode);
+      if (!isValidRoomCode(code)) {
+        setErrorMessage('Codice stanza non valido (5 caratteri, senza O/0 o I/1).');
+        return;
+      }
+      const safeName = nickname.trim() || 'Ospite';
+      setErrorMessage(null);
+      setNotice(null);
+      setRoom(null);
+      setSkipToastMessage(null);
+      intentRef.current = 'join';
+      hasJoinedOnceRef.current = false;
+      resetMatchStatsTracking(code);
+      setConnectionStatus('connecting');
+      setTarget({ roomCode: code, nickname: safeName, intent: 'join' });
+    },
+    [resetMatchStatsTracking],
+  );
+
+  const exitToMenu = useCallback(() => {
+    send({ type: 'leave_room' });
+    clearActiveOnlineSession();
+    setUrlRoomParam(null);
+    hasJoinedOnceRef.current = false;
+    setRoom(null);
+    setTarget(null);
+    setConnectionStatus('idle');
+    setNotice(null);
+    setSkipToastMessage(null);
+    setErrorMessage(null);
+    setTurnRemainingSeconds(null);
+    setTrickRemainingSeconds(null);
+    setRoundSummaryRemainingSeconds(null);
+  }, [send]);
+
+  // Connect & maintain PartySocket lifecycle (React 19 StrictMode safe: never sends leave_room on cleanup!)
+  useEffect(() => {
+    if (!target) return undefined;
+
+    let cancelled = false;
+    let socket: PartySocket | null = null;
+    let tokenValue = '';
+
+    const handleOpen = () => {
+      if (cancelled || !socket) return;
+      setConnectionStatus('connected');
+      socket.send(
+        JSON.stringify({
+          type: 'join',
+          sessionToken: tokenValue,
+          nickname: target.nickname,
+          intent: hasJoinedOnceRef.current ? 'join' : intentRef.current,
+        } satisfies ClientMessage),
+      );
+    };
+
+    const handleMessage = (event: MessageEvent) => {
+      if (cancelled || typeof event.data !== 'string') return;
+      let data: ServerMessage;
+      try {
+        data = JSON.parse(event.data) as ServerMessage;
+      } catch {
+        return;
+      }
+
+      if (data.type === 'room_state') {
+        const snapshot = data.snapshot;
+        const offset = snapshot.serverNowMs - Date.now();
+        clockOffsetRef.current = offset;
+        setClockOffsetMs(offset);
+        hasJoinedOnceRef.current = true;
+        intentRef.current = 'join';
+        setErrorMessage(null);
+        setRoom(snapshot);
+        saveActiveOnlineSession({
+          roomCode: snapshot.roomCode,
+          nickname: target.nickname,
+        });
+        setUrlRoomParam(snapshot.roomCode);
+
+        // Reset game-over stat guard when returning to lobby for a rematch
+        if (snapshot.status === 'LOBBY') {
+          recordedGameOverRef.current = false;
+          recordedRoundsRef.current = new Set();
+          skipToastRoundRef.current = null;
+        }
+        return;
+      }
+
+      if (data.type === 'notice') {
+        setNotice(data.notice);
+        if (noticeTimerRef.current !== null) {
+          window.clearTimeout(noticeTimerRef.current);
+        }
+        noticeTimerRef.current = window.setTimeout(() => {
+          setNotice(null);
+          noticeTimerRef.current = null;
+        }, 4500);
+        return;
+      }
+
+      if (data.type === 'error') {
+        const fatalBeforeJoin =
+          !hasJoinedOnceRef.current &&
+          (data.code === 'ROOM_NOT_FOUND' ||
+            data.code === 'ROOM_FULL' ||
+            data.code === 'GAME_ALREADY_STARTED');
+
+        setErrorMessage(data.message);
+        if (fatalBeforeJoin) {
+          clearActiveOnlineSession();
+          setUrlRoomParam(null);
+          setRoom(null);
+          setConnectionStatus('idle');
+          setTarget(null);
+        } else {
+          setNotice({
+            id: `err_${Date.now()}`,
+            message: data.message,
+            kind: 'warning',
+            createdAt: Date.now(),
+          });
+          if (noticeTimerRef.current !== null) {
+            window.clearTimeout(noticeTimerRef.current);
+          }
+          noticeTimerRef.current = window.setTimeout(() => {
+            setNotice(null);
+            noticeTimerRef.current = null;
+          }, 4000);
+        }
+      }
+    };
+
+    const handleClose = (event: CloseEvent) => {
+      if (cancelled) return;
+      // 4000 = Superseded by another connection for the same playerId
+      if (event.code === 4000) {
+        setConnectionStatus('disconnected');
+        socket?.close();
+        return;
+      }
+      setConnectionStatus(hasJoinedOnceRef.current ? 'reconnecting' : 'disconnected');
+    };
+
+    const handleError = () => {
+      if (cancelled) return;
+      if (!hasJoinedOnceRef.current) {
+        setErrorMessage(
+          `Impossibile connettersi al server (${getServerHost()}). Verifica che il server sia avviato.`,
+        );
+      }
+    };
+
+    resolveSessionToken()
+      .then((token) => {
+        if (cancelled) return;
+        tokenValue = token;
+        socket = new PartySocket({
+          host: getServerHost(),
+          party: 'scommessata-room',
+          room: target.roomCode,
+        });
+        socketRef.current = socket;
+        socket.addEventListener('open', handleOpen);
+        socket.addEventListener('message', handleMessage);
+        socket.addEventListener('close', handleClose);
+        socket.addEventListener('error', handleError);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setErrorMessage('Errore durante la creazione della sessione locale.');
+          setConnectionStatus('idle');
+          setTarget(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (socket) {
+        socket.removeEventListener('open', handleOpen);
+        socket.removeEventListener('message', handleMessage);
+        socket.removeEventListener('close', handleClose);
+        socket.removeEventListener('error', handleError);
+        socket.close();
+      }
+      if (socketRef.current === socket) {
+        socketRef.current = null;
+      }
+    };
+  }, [target]);
+
+  // Countdown tick driven solely when at least one server deadline is active
+  useEffect(() => {
+    const turnDeadline = room?.turnDeadlineMs ?? null;
+    const trickDeadline = room?.trickAdvanceDeadlineMs ?? null;
+    const roundDeadline = room?.roundSummaryDeadlineMs ?? null;
+
+    const update = () => {
+      setTurnRemainingSeconds(computeRemainingSeconds(turnDeadline, clockOffsetRef.current));
+      setTrickRemainingSeconds(computeRemainingSeconds(trickDeadline, clockOffsetRef.current));
+      setRoundSummaryRemainingSeconds(
+        computeRemainingSeconds(roundDeadline, clockOffsetRef.current),
+      );
+    };
+
+    update();
+    if (turnDeadline === null && trickDeadline === null && roundDeadline === null) {
+      return undefined;
+    }
+
+    const timer = window.setInterval(update, 250);
+    return () => window.clearInterval(timer);
+  }, [
+    room?.turnDeadlineMs,
+    room?.trickAdvanceDeadlineMs,
+    room?.roundSummaryDeadlineMs,
+  ]);
+
+  // Dealer 5-player skip toast
+  useEffect(() => {
+    const view = room?.gameView;
+    if (!view) return undefined;
+    if (
+      view.dealerSkipTriggered &&
+      view.dealerSkipMessage &&
+      skipToastRoundRef.current !== view.roundNumber
+    ) {
+      skipToastRoundRef.current = view.roundNumber;
+      setSkipToastMessage(view.dealerSkipMessage);
+      const timer = window.setTimeout(() => {
+        setSkipToastMessage(null);
+      }, 5500);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [room?.gameView]);
+
+  // Persist local multiplayer stats separately under 'friends' with deduplication
+  useEffect(() => {
+    const view = room?.gameView;
+    const myId = room?.yourPlayerId;
+    if (!view || !myId) return;
+
+    if (view.phase === 'ROUND_SUMMARY' && view.lastRoundSummary) {
+      const key = `${statsSessionIdRef.current}_r${view.lastRoundSummary.roundNumber}`;
+      if (!recordedRoundsRef.current.has(key)) {
+        recordedRoundsRef.current.add(key);
+        const me = view.lastRoundSummary.players.find((p) => p.playerId === myId);
+        if (me) {
+          recordRoundStat('friends', {
+            livesLost: me.livesLost,
+            isBlindRound: view.lastRoundSummary.isBlindRound,
+          });
+        }
+      }
+    }
+
+    if (view.phase === 'GAME_OVER' && !recordedGameOverRef.current) {
+      recordedGameOverRef.current = true;
+      const didWin = view.winnerIds.includes(myId);
+      if (didWin) {
+        recordGameResult('friends', view.winnerIds.length > 1 ? 'tie_win' : 'solo_win');
+      } else {
+        recordGameResult('friends', 'loss');
+      }
+    }
+  }, [room?.gameView, room?.yourPlayerId]);
+
+  // Gameplay actions
+  const submitBid = useCallback((bid: number) => send({ type: 'submit_bid', bid }), [send]);
+  const playCard = useCallback(
+    (cardId: CardId, aceChoice?: AceChoice) =>
+      send({
+        type: 'play_card',
+        cardId,
+        ...(aceChoice ? { aceChoice } : {}),
+      }),
+    [send],
+  );
+  const chooseBlindAce = useCallback(
+    (aceChoice: AceChoice) => send({ type: 'choose_blind_ace', aceChoice }),
+    [send],
+  );
+  const advanceAfterTrick = useCallback(() => send({ type: 'advance_after_trick' }), [send]);
+  const advanceAfterRound = useCallback(() => send({ type: 'ready_next_round' }), [send]);
+  const rematch = useCallback(() => send({ type: 'return_to_lobby' }), [send]);
+
+  // Lobby & host actions
+  const updateSettings = useCallback(
+    (settings: Partial<LobbySettings>) => send({ type: 'update_settings', settings }),
+    [send],
+  );
+  const addBot = useCallback(() => send({ type: 'add_bot' }), [send]);
+  const removeBot = useCallback((botId: string) => send({ type: 'remove_bot', botId }), [send]);
+  const setBotDifficulty = useCallback(
+    (botId: string, difficulty: BotDifficulty) =>
+      send({ type: 'set_bot_difficulty', botId, difficulty }),
+    [send],
+  );
+  const removeDisconnected = useCallback(
+    (playerId: string) => send({ type: 'remove_disconnected', playerId }),
+    [send],
+  );
+  const startGame = useCallback(() => send({ type: 'start_game' }), [send]);
+  const replaceDisconnectedWithBot = useCallback(
+    (playerId: string) => send({ type: 'replace_disconnected_with_bot', playerId }),
+    [send],
+  );
+
+  const playerId = room?.yourPlayerId ?? null;
+  const isHost = Boolean(room && playerId && room.hostId === playerId);
+
+  const turnTimer: TimerWindow | null =
+    room && room.turnDeadlineMs !== null
+      ? {
+          deadlineMs: room.turnDeadlineMs,
+          totalMs: room.turnTotalMs ?? (room.settings.turnTimerSeconds ?? 5) * 1000,
+        }
+      : null;
+
+  const trickTimer: TimerWindow | null =
+    room && room.trickAdvanceDeadlineMs !== null
+      ? {
+          deadlineMs: room.trickAdvanceDeadlineMs,
+          totalMs:
+            room.trickAdvanceTotalMs ?? (room.settings.trickPauseMode === '5s' ? 5000 : 3000),
+        }
+      : null;
+
+  const roundSummaryTimer: TimerWindow | null =
+    room && room.roundSummaryDeadlineMs !== null
+      ? {
+          deadlineMs: room.roundSummaryDeadlineMs,
+          totalMs: room.roundSummaryTotalMs ?? 15000,
+        }
+      : null;
+
+  return {
+    view: room?.status === 'PLAYING' ? room.gameView : null,
+    skipToastMessage,
+    dismissSkipToast,
+    submitBid,
+    playCard,
+    chooseBlindAce,
+    advanceAfterTrick,
+    advanceAfterRound,
+    rematch,
+    exitToMenu,
+
+    room,
+    playerId,
+    isHost,
+    connectionStatus,
+    errorMessage,
+    clearError,
+    notice,
+    dismissNotice,
+    turnRemainingSeconds,
+    trickRemainingSeconds,
+    roundSummaryRemainingSeconds,
+    clockOffsetMs,
+    turnTimer,
+    trickTimer,
+    roundSummaryTimer,
+    createRoom,
+    joinRoom,
+    updateSettings,
+    addBot,
+    removeBot,
+    setBotDifficulty,
+    removeDisconnected,
+    startGame,
+    replaceDisconnectedWithBot,
+  };
+}

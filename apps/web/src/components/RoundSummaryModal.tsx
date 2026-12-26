@@ -1,17 +1,29 @@
 import { motion } from 'framer-motion';
-import { ArrowRight, CheckCircle2, EyeOff, Skull } from 'lucide-react';
+import { ArrowRight, Check, CheckCircle2, EyeOff, Skull } from 'lucide-react';
 import type { RoundSummary } from '@scommessata/engine';
+import { CountdownRing, type TimerWindow } from './CountdownRing';
+
+export interface OnlineRoundReadyMeta {
+  hasClickedReady: boolean;
+  readyCount: number;
+  requiredCount: number;
+  remainingSeconds: number | null;
+  timer: TimerWindow | null;
+  clockOffsetMs: number;
+}
 
 interface RoundSummaryModalProps {
   summary: RoundSummary;
   humanId: string;
   onContinue: () => void;
+  onlineReady?: OnlineRoundReadyMeta;
 }
 
 export function RoundSummaryModal({
   summary,
   humanId,
   onContinue,
+  onlineReady,
 }: RoundSummaryModalProps) {
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-sm">
@@ -113,14 +125,51 @@ export function RoundSummaryModal({
             </tbody>
           </table>
 
-          <button
-            type="button"
-            onClick={onContinue}
-            className="mt-4 sm:mt-5 w-full flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 font-extrabold text-sm shadow-lg transition cursor-pointer"
-          >
-            Continua
-            <ArrowRight className="w-4 h-4" />
-          </button>
+          {onlineReady ? (
+            <div className="mt-4 sm:mt-5 flex items-center gap-3">
+              {onlineReady.timer && (
+                <CountdownRing
+                  deadlineMs={onlineReady.timer.deadlineMs}
+                  totalMs={onlineReady.timer.totalMs}
+                  clockOffsetMs={onlineReady.clockOffsetMs}
+                  size="md"
+                  urgentThresholdSec={5}
+                  title="Avanzamento automatico fine manche"
+                />
+              )}
+              <button
+                type="button"
+                disabled={onlineReady.hasClickedReady}
+                onClick={onContinue}
+                className={`flex-1 flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl font-extrabold text-sm shadow-lg transition ${
+                  onlineReady.hasClickedReady
+                    ? 'bg-emerald-800/60 border border-emerald-400/35 text-emerald-100 cursor-default'
+                    : 'bg-amber-400 hover:bg-amber-300 text-amber-950 cursor-pointer'
+                }`}
+              >
+                {onlineReady.hasClickedReady ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-300" />
+                    Pronto · In attesa ({onlineReady.readyCount}/{onlineReady.requiredCount})
+                  </>
+                ) : (
+                  <>
+                    Pronto ({onlineReady.readyCount}/{onlineReady.requiredCount})
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onContinue}
+              className="mt-4 sm:mt-5 w-full flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 font-extrabold text-sm shadow-lg transition cursor-pointer"
+            >
+              Continua
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </motion.div>
     </div>

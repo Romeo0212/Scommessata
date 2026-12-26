@@ -1,27 +1,88 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { BarChart3, BookOpen, Play } from 'lucide-react';
-import type { BotDifficulty, EndConditionMode } from '@scommessata/engine';
+import {
+  AlertCircle,
+  BarChart3,
+  BookOpen,
+  Bot,
+  Loader2,
+  LogIn,
+  Play,
+  PlusCircle,
+  Users,
+} from 'lucide-react';
+import {
+  isValidRoomCode,
+  normalizeRoomCode,
+  ROOM_CODE_LENGTH,
+  type BotDifficulty,
+  type EndConditionMode,
+} from '@scommessata/engine';
 import { SuitIcon } from './SuitIcon';
-import type { StoredMatchPreferences } from '../storage/statsStorage';
+import {
+  buildBotDifficulties,
+  type BotDifficultyPreset,
+  type StoredMatchPreferences,
+} from '../storage/statsStorage';
+
+export type SetupTab = 'offline' | 'create' | 'join';
 
 interface SetupScreenProps {
   initialPreferences: StoredMatchPreferences;
+  initialTab?: SetupTab;
+  initialRoomCode?: string;
+  inviteBanner?: boolean;
+  onlineLoading?: boolean;
+  onlineError?: string | null;
+  onClearOnlineError?: () => void;
   onStart: (prefs: StoredMatchPreferences) => void;
+  onCreateLobby: (nickname: string) => void;
+  onJoinLobby: (roomCode: string, nickname: string) => void;
   onOpenStats: () => void;
   onOpenRules: () => void;
 }
 
-const DIFFICULTY_OPTIONS: Array<{ value: BotDifficulty; label: string }> = [
+const PRESET_OPTIONS: Array<{ value: BotDifficultyPreset; label: string }> = [
   { value: 'easy', label: 'Facile' },
   { value: 'medium', label: 'Medio' },
   { value: 'hard', label: 'Difficile' },
+  { value: 'mixed', label: 'Mista' },
 ];
 
-const END_MODE_OPTIONS: Array<{ value: EndConditionMode; label: string; desc: string }> = [
+const DIFFICULTY_CYCLE: readonly BotDifficulty[] = ['easy', 'medium', 'hard'];
+
+const DIFFICULTY_CHIP: Record<
+  BotDifficulty,
+  { short: string; label: string; className: string }
+> = {
+  easy: {
+    short: 'Fac',
+    label: 'Facile',
+    className:
+      'bg-emerald-500/18 border-emerald-400/45 text-emerald-200 hover:bg-emerald-500/28',
+  },
+  medium: {
+    short: 'Med',
+    label: 'Medio',
+    className: 'bg-amber-400/18 border-amber-300/45 text-amber-200 hover:bg-amber-400/28',
+  },
+  hard: {
+    short: 'Dif',
+    label: 'Difficile',
+    className: 'bg-rose-500/18 border-rose-400/45 text-rose-200 hover:bg-rose-500/28',
+  },
+};
+
+const END_MODE_OPTIONS: Array<{
+  value: EndConditionMode;
+  label: string;
+  shortLabel?: string;
+  desc: string;
+}> = [
   {
     value: 'first_out',
     label: 'Primo eliminato',
+    shortLabel: '1° eliminato',
     desc: 'La partita finisce appena un giocatore scende a ≤ 0 vite.',
   },
   {
@@ -36,244 +97,617 @@ const END_MODE_OPTIONS: Array<{ value: EndConditionMode; label: string; desc: st
   },
 ];
 
+function inferPresetFromList(list: readonly BotDifficulty[]): BotDifficultyPreset {
+  if (list.length === 0) return 'medium';
+  const first = list[0];
+  return list.every((d) => d === first) ? first : 'mixed';
+}
+
+function resizeBotDifficulties(
+  current: readonly BotDifficulty[],
+  nextCount: number,
+  preset: BotDifficultyPreset,
+): BotDifficulty[] {
+  const defaults = buildBotDifficulties(nextCount, preset);
+  return Array.from({ length: nextCount }, (_, i) => current[i] ?? defaults[i]);
+}
+
+function nextDifficulty(current: BotDifficulty): BotDifficulty {
+  const idx = DIFFICULTY_CYCLE.indexOf(current);
+  return DIFFICULTY_CYCLE[(idx + 1) % DIFFICULTY_CYCLE.length];
+}
+
 export function SetupScreen({
   initialPreferences,
+  initialTab = 'offline',
+  initialRoomCode = '',
+  inviteBanner = false,
+  onlineLoading = false,
+  onlineError = null,
+  onClearOnlineError,
   onStart,
+  onCreateLobby,
+  onJoinLobby,
   onOpenStats,
   onOpenRules,
 }: SetupScreenProps) {
-  const [prefs, setPrefs] = useState<StoredMatchPreferences>(initialPreferences);
+  const [tab, setTab] = useState<SetupTab>(initialTab);
+  const [prefs, setPrefs] = useState<StoredMatchPreferences>(() => {
+    const botCount = Math.max(1, initialPreferences.playerCount - 1);
+    const preset: BotDifficultyPreset =
+      initialPreferences.botPreset ?? initialPreferences.botDifficulty;
+    const list =
+      initialPreferences.botDifficulties && initialPreferences.botDifficulties.length === botCount
+        ? [...initialPreferences.botDifficulties]
+        : buildBotDifficulties(botCount, preset);
+    return {
+      ...initialPreferences,
+      botPreset: preset,
+      botDifficulties: list,
+    };
+  });
+  const [roomCodeInput, setRoomCodeInput] = useState(() => normalizeRoomCode(initialRoomCode));
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (initialRoomCode) {
+      setRoomCodeInput(normalizeRoomCode(initialRoomCode));
+    }
+  }, [initialRoomCode]);
+
+  const botCount = Math.max(1, prefs.playerCount - 1);
+  const botPreset: BotDifficultyPreset = prefs.botPreset ?? prefs.botDifficulty;
+  const botDifficulties: BotDifficulty[] =
+    prefs.botDifficulties && prefs.botDifficulties.length === botCount
+      ? prefs.botDifficulties
+      : buildBotDifficulties(botCount, botPreset);
 
   const activeEndMode =
     END_MODE_OPTIONS.find((m) => m.value === prefs.endMode) ?? END_MODE_OPTIONS[0];
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const displayError = localError ?? onlineError;
+
+  const switchTab = (next: SetupTab) => {
+    setTab(next);
+    setLocalError(null);
+    onClearOnlineError?.();
+  };
+
+  const handlePlayerCountChange = (nextCount: number) => {
+    setPrefs((p) => {
+      const nextBotCount = Math.max(1, nextCount - 1);
+      const currentPreset: BotDifficultyPreset = p.botPreset ?? p.botDifficulty;
+      const currentList = p.botDifficulties ?? buildBotDifficulties(p.playerCount - 1, currentPreset);
+      const resized = resizeBotDifficulties(currentList, nextBotCount, currentPreset);
+      return {
+        ...p,
+        playerCount: nextCount,
+        botDifficulties: resized,
+        botPreset: currentPreset === 'mixed' ? 'mixed' : inferPresetFromList(resized),
+      };
+    });
+  };
+
+  const handlePresetChange = (preset: BotDifficultyPreset) => {
+    setPrefs((p) => {
+      const count = Math.max(1, p.playerCount - 1);
+      return {
+        ...p,
+        botPreset: preset,
+        botDifficulty: preset === 'mixed' ? p.botDifficulty : preset,
+        botDifficulties: buildBotDifficulties(count, preset),
+      };
+    });
+  };
+
+  const handleCycleBotDifficulty = (botIndex: number) => {
+    setPrefs((p) => {
+      const count = Math.max(1, p.playerCount - 1);
+      const currentPreset: BotDifficultyPreset = p.botPreset ?? p.botDifficulty;
+      const base =
+        p.botDifficulties && p.botDifficulties.length === count
+          ? [...p.botDifficulties]
+          : buildBotDifficulties(count, currentPreset);
+      base[botIndex] = nextDifficulty(base[botIndex]);
+      const inferred = inferPresetFromList(base);
+      return {
+        ...p,
+        botDifficulties: base,
+        botPreset: inferred,
+        botDifficulty: inferred === 'mixed' ? p.botDifficulty : inferred,
+      };
+    });
+  };
+
+  const handleOfflineSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onStart({
       ...prefs,
       nickname: prefs.nickname.trim() || 'Ospite',
+      botPreset,
+      botDifficulties,
     });
   };
 
+  const handleCreateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    onCreateLobby(prefs.nickname.trim() || 'Ospite');
+  };
+
+  const handleJoinSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalized = normalizeRoomCode(roomCodeInput);
+    if (!isValidRoomCode(normalized)) {
+      setLocalError(
+        `Inserisci un codice stanza valido di ${ROOM_CODE_LENGTH} caratteri (es. K7M9P).`,
+      );
+      return;
+    }
+    setLocalError(null);
+    onJoinLobby(normalized, prefs.nickname.trim() || 'Ospite');
+  };
+
   return (
-    <div className="h-[100dvh] w-full overflow-hidden flex flex-col items-center justify-center px-3 sm:px-6 py-2.5 sm:py-4 relative">
+    <div className="h-[100dvh] w-full overflow-hidden flex flex-col items-center justify-start pt-3 sm:pt-7 md:pt-9 pb-2.5 sm:pb-4 px-3 sm:px-6 relative">
       {/* Warm lamp ambient halo */}
       <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[540px] h-[300px] rounded-full bg-amber-300/10 blur-3xl" />
 
       <motion.div
-        initial={{ opacity: 0, y: 14 }}
+        initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35 }}
-        className="relative w-full max-w-2xl flex flex-col items-center gap-3 sm:gap-4"
+        transition={{ duration: 0.3 }}
+        className="relative w-full max-w-2xl flex flex-col items-center gap-2 sm:gap-3"
       >
-        {/* Elegant Parlor Title Header */}
-        <header className="text-center flex flex-col items-center gap-1.5 sm:gap-2">
-          <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-amber-50 drop-shadow-[0_2px_12px_rgba(0,0,0,0.55)] leading-none">
+        {/* Fixed-Position Parlor Title Header */}
+        <header className="text-center flex flex-col items-center gap-1 sm:gap-1.5 shrink-0">
+          <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-amber-50 drop-shadow-[0_2px_12px_rgba(0,0,0,0.55)] leading-none">
             Scommessata
           </h1>
-          <div className="flex items-center gap-3 w-48 sm:w-56">
+          <div className="flex items-center gap-3 w-44 sm:w-56">
             <span className="h-px flex-1 bg-gradient-to-r from-transparent to-amber-300/50" />
             <div className="flex items-center gap-2">
-              <SuitIcon suit="DENARI" className="w-4 h-4" />
-              <SuitIcon suit="COPPE" className="w-4 h-4" />
-              <SuitIcon suit="SPADE" className="w-4 h-4" />
-              <SuitIcon suit="BASTONI" className="w-4 h-4" />
+              <SuitIcon suit="DENARI" className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <SuitIcon suit="COPPE" className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <SuitIcon suit="SPADE" className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <SuitIcon suit="BASTONI" className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
             <span className="h-px flex-1 bg-gradient-to-l from-transparent to-amber-300/50" />
           </div>
           <p className="text-[11px] sm:text-xs font-medium text-amber-100/65 tracking-wide">
-            Mazzo italiano da 40 carte · Tavolo contro i bot
+            Mazzo italiano da 40 carte · Offline vs Bot o Lobby Private con Amici
           </p>
         </header>
 
-        {/* Compact Parlor Form */}
-        <form
-          onSubmit={handleSubmit}
-          className="parlor-panel w-full rounded-3xl p-4 sm:p-6 space-y-3.5 sm:space-y-4"
-        >
-          {/* 2-Column Balanced Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-x-5 sm:gap-y-4">
-            {/* Nickname */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="nickname"
-                className="block text-[11px] font-bold uppercase tracking-wider text-amber-200/80"
-              >
-                Nickname
-              </label>
-              <input
-                id="nickname"
-                type="text"
-                maxLength={20}
-                value={prefs.nickname}
-                onChange={(e) => setPrefs((p) => ({ ...p, nickname: e.target.value }))}
-                placeholder="Il tuo nome al tavolo"
-                className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3.5 py-2 text-sm font-semibold text-amber-50 placeholder:text-amber-100/35 focus:outline-none focus:border-amber-300/70 transition shadow-inner"
-              />
-            </div>
-
-            {/* Players Count */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
-                  Giocatori
-                </span>
-                <span className="text-xs font-extrabold text-amber-300 tabular-nums">
-                  {prefs.playerCount} al tavolo
-                </span>
-              </div>
-              <div className="grid grid-cols-7 gap-1">
-                {[2, 3, 4, 5, 6, 7, 8].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => setPrefs((p) => ({ ...p, playerCount: n }))}
-                    className={`h-9 rounded-lg text-xs font-bold transition cursor-pointer ${
-                      prefs.playerCount === n
-                        ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-amber-950 shadow-md'
-                        : 'bg-black/25 text-amber-100/75 border border-amber-100/12 hover:bg-white/10'
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Initial Lives */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
-                  Vite iniziali
-                </span>
-                <span className="text-xs font-extrabold text-amber-300 tabular-nums">
-                  {prefs.initialLives} {prefs.initialLives === 1 ? 'vita' : 'vite'}
-                </span>
-              </div>
-              <div className="pt-1">
-                <input
-                  type="range"
-                  min={1}
-                  max={15}
-                  value={prefs.initialLives}
-                  onChange={(e) =>
-                    setPrefs((p) => ({ ...p, initialLives: Number(e.target.value) }))
-                  }
-                  className="w-full accent-amber-400 cursor-pointer"
-                />
-                <div className="flex justify-between text-[10px] text-amber-100/45 font-medium -mt-0.5">
-                  <span>1</span>
-                  <span>5</span>
-                  <span>10</span>
-                  <span>15</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Bot Difficulty (segmented) */}
-            <div className="space-y-1.5">
-              <span className="block text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
-                Difficoltà Bot
-              </span>
-              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/30 border border-amber-100/12">
-                {DIFFICULTY_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setPrefs((p) => ({ ...p, botDifficulty: opt.value }))}
-                    className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                      prefs.botDifficulty === opt.value
-                        ? 'bg-emerald-700/90 text-amber-50 border border-amber-300/35 shadow'
-                        : 'text-amber-100/70 hover:text-amber-50'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* End Mode — Single Compact Segmented Row + 1 Dynamic Description Line */}
-          <div className="space-y-2 pt-0.5 border-t border-amber-200/12">
-            <span className="block text-[11px] font-bold uppercase tracking-wider text-amber-200/80 pt-2.5">
-              Modalità di fine partita
-            </span>
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/30 border border-amber-100/12">
-              {END_MODE_OPTIONS.map((mode) => (
-                <button
-                  key={mode.value}
-                  type="button"
-                  onClick={() => setPrefs((p) => ({ ...p, endMode: mode.value }))}
-                  className={`py-2 px-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition cursor-pointer leading-tight ${
-                    prefs.endMode === mode.value
-                      ? 'bg-gradient-to-b from-amber-300/95 to-amber-500/90 text-amber-950 shadow'
-                      : 'text-amber-100/70 hover:text-amber-50 hover:bg-white/5'
-                  }`}
-                >
-                  {mode.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 min-h-[28px] px-1">
-              <p className="text-[11px] sm:text-xs text-amber-100/70 leading-snug">
-                {activeEndMode.desc}
-              </p>
-              {prefs.endMode === 'fixed_cycles' && (
-                <div className="flex items-center gap-1 shrink-0">
-                  <span className="text-[10px] font-bold uppercase text-amber-200/70 mr-0.5">
-                    Giri:
-                  </span>
-                  {[1, 2, 3, 4].map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setPrefs((p) => ({ ...p, fixedCyclesCount: c }))}
-                      className={`w-7 h-7 rounded-lg text-xs font-bold transition cursor-pointer ${
-                        prefs.fixedCyclesCount === c
-                          ? 'bg-amber-400 text-amber-950 shadow'
-                          : 'bg-black/30 text-amber-100/75 border border-amber-100/15 hover:bg-white/10'
-                      }`}
-                    >
-                      {c}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Actions */}
-          <div className="space-y-2 pt-0.5">
+        {/* Compact Parlor Card with Stationary Top Tabs & Consistent Body Height */}
+        <div className="parlor-panel w-full rounded-3xl p-3.5 sm:p-5 flex flex-col gap-3">
+          {/* 3-Tab Mode Selector */}
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/35 border border-amber-200/15 shrink-0">
             <button
-              type="submit"
-              className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-sm sm:text-base shadow-[0_8px_24px_rgba(217,154,36,0.34),inset_0_1px_0_rgba(255,250,220,0.65)] transition cursor-pointer"
+              type="button"
+              onClick={() => switchTab('offline')}
+              className={`flex items-center justify-center gap-1.5 py-1.5 sm:py-2 px-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition cursor-pointer ${
+                tab === 'offline'
+                  ? 'bg-gradient-to-b from-amber-300/95 to-amber-500/90 text-amber-950 shadow'
+                  : 'text-amber-100/75 hover:text-amber-50 hover:bg-white/5'
+              }`}
             >
-              <Play className="w-4 h-4 fill-current" />
-              Inizia Partita
+              <Bot className="w-3.5 h-3.5 shrink-0" />
+              <span>Vs Bot</span>
             </button>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={onOpenStats}
-                className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer"
-              >
-                <BarChart3 className="w-3.5 h-3.5 text-amber-300" />
-                Statistiche
-              </button>
-              <button
-                type="button"
-                onClick={onOpenRules}
-                className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5 text-emerald-300" />
-                Regole rapide
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => switchTab('create')}
+              className={`flex items-center justify-center gap-1.5 py-1.5 sm:py-2 px-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition cursor-pointer ${
+                tab === 'create'
+                  ? 'bg-gradient-to-b from-amber-300/95 to-amber-500/90 text-amber-950 shadow'
+                  : 'text-amber-100/75 hover:text-amber-50 hover:bg-white/5'
+              }`}
+            >
+              <PlusCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>Crea Lobby</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => switchTab('join')}
+              className={`flex items-center justify-center gap-1.5 py-1.5 sm:py-2 px-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition cursor-pointer ${
+                tab === 'join'
+                  ? 'bg-gradient-to-b from-amber-300/95 to-amber-500/90 text-amber-950 shadow'
+                  : 'text-amber-100/75 hover:text-amber-50 hover:bg-white/5'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span>Unisciti</span>
+            </button>
           </div>
-        </form>
+
+          {/* Tab Content Area — Consistent Height Across All 3 Tabs */}
+          <div className="min-h-[348px] sm:min-h-[366px] flex flex-col">
+            {/* Tab 1: Offline vs Bot */}
+            {tab === 'offline' && (
+              <form
+                onSubmit={handleOfflineSubmit}
+                className="flex-1 flex flex-col justify-between gap-2.5 sm:gap-3"
+              >
+                <div className="space-y-2.5 sm:space-y-3">
+                  {/* Row 1: Nickname + Players Count */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-x-5">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="nickname"
+                        className="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/80"
+                      >
+                        Nickname
+                      </label>
+                      <input
+                        id="nickname"
+                        type="text"
+                        maxLength={20}
+                        value={prefs.nickname}
+                        onChange={(e) => setPrefs((p) => ({ ...p, nickname: e.target.value }))}
+                        placeholder="Il tuo nome al tavolo"
+                        className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3 py-1.5 sm:py-2 text-sm font-semibold text-amber-50 placeholder:text-amber-100/35 focus:outline-none focus:border-amber-300/70 transition shadow-inner"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
+                          Giocatori
+                        </span>
+                        <span className="text-xs font-extrabold text-amber-300 tabular-nums">
+                          {prefs.playerCount} al tavolo
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-7 gap-1">
+                        {[2, 3, 4, 5, 6, 7, 8].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => handlePlayerCountChange(n)}
+                            className={`h-8 sm:h-9 rounded-lg text-xs font-bold transition cursor-pointer ${
+                              prefs.playerCount === n
+                                ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-amber-950 shadow-md'
+                                : 'bg-black/25 text-amber-100/75 border border-amber-100/12 hover:bg-white/10'
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Initial Lives + Bot Difficulty Preset (Facile / Medio / Difficile / Mista) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-x-5">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
+                          Vite iniziali
+                        </span>
+                        <span className="text-xs font-extrabold text-amber-300 tabular-nums">
+                          {prefs.initialLives} {prefs.initialLives === 1 ? 'vita' : 'vite'}
+                        </span>
+                      </div>
+                      <div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={15}
+                          value={prefs.initialLives}
+                          onChange={(e) =>
+                            setPrefs((p) => ({ ...p, initialLives: Number(e.target.value) }))
+                          }
+                          className="w-full accent-amber-400 cursor-pointer"
+                        />
+                        <div className="flex justify-between text-[10px] text-amber-100/45 font-medium -mt-1">
+                          <span>1</span>
+                          <span>5</span>
+                          <span>10</span>
+                          <span>15</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
+                        Difficoltà Bot
+                      </span>
+                      <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-xl bg-black/30 border border-amber-100/12">
+                        {PRESET_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => handlePresetChange(opt.value)}
+                            className={`py-1.5 px-1 rounded-lg text-[10px] sm:text-xs font-bold transition cursor-pointer ${
+                              botPreset === opt.value
+                                ? 'bg-emerald-700/90 text-amber-50 border border-amber-300/35 shadow'
+                                : 'text-amber-100/70 hover:text-amber-50'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 3: Individual Clickable Bot Chips */}
+                  <div className="flex flex-nowrap items-center justify-center gap-1 sm:gap-1.5 w-full">
+                    {botDifficulties.map((diff, idx) => {
+                      const chip = DIFFICULTY_CHIP[diff];
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => handleCycleBotDifficulty(idx)}
+                          title={`Bot ${idx + 1}: ${chip.label} (clicca per cambiare)`}
+                          className={`flex-1 max-w-[82px] min-w-0 flex flex-col items-center justify-center px-1 py-1 rounded-lg border transition cursor-pointer ${chip.className}`}
+                        >
+                          <span className="text-[10px] leading-tight opacity-80 font-bold">
+                            <span className="sm:hidden">B{idx + 1}</span>
+                            <span className="hidden sm:inline">Bot {idx + 1}</span>
+                          </span>
+                          <span className="w-full text-center text-[10px] sm:text-[11px] font-semibold leading-tight truncate">
+                            <span className="sm:hidden">{chip.short}</span>
+                            <span className="hidden sm:inline">{chip.label}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Row 4: End Mode */}
+                  <div className="space-y-1.5 pt-1 border-t border-amber-200/12">
+                    <span className="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/80 pt-1">
+                      Modalità di fine partita
+                    </span>
+                    <div className="flex items-center gap-1 p-1 rounded-xl bg-black/30 border border-amber-100/12">
+                      {END_MODE_OPTIONS.map((mode) => (
+                        <button
+                          key={mode.value}
+                          type="button"
+                          onClick={() => setPrefs((p) => ({ ...p, endMode: mode.value }))}
+                          className={`flex-auto h-8 sm:h-9 px-2 sm:px-3 rounded-lg whitespace-nowrap text-[11px] min-[380px]:text-xs font-bold transition cursor-pointer flex items-center justify-center ${
+                            prefs.endMode === mode.value
+                              ? 'bg-gradient-to-b from-amber-300/95 to-amber-500/90 text-amber-950 shadow'
+                              : 'text-amber-100/70 hover:text-amber-50 hover:bg-white/5'
+                          }`}
+                        >
+                          {mode.shortLabel ? (
+                            <>
+                              <span className="min-[360px]:hidden">{mode.shortLabel}</span>
+                              <span className="hidden min-[360px]:inline">{mode.label}</span>
+                            </>
+                          ) : (
+                            mode.label
+                          )}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 min-h-[24px] px-0.5">
+                      <p className="text-[10px] sm:text-xs text-amber-100/70 leading-snug">
+                        {activeEndMode.desc}
+                      </p>
+                      {prefs.endMode === 'fixed_cycles' && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-[10px] font-bold uppercase text-amber-200/70 mr-0.5">
+                            Giri:
+                          </span>
+                          {[1, 2, 3, 4].map((c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() => setPrefs((p) => ({ ...p, fixedCyclesCount: c }))}
+                              className={`w-6 h-6 rounded-md text-xs font-bold transition cursor-pointer ${
+                                prefs.fixedCyclesCount === c
+                                  ? 'bg-amber-400 text-amber-950 shadow'
+                                  : 'bg-black/30 text-amber-100/75 border border-amber-100/15 hover:bg-white/10'
+                              }`}
+                            >
+                              {c}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-sm sm:text-base shadow-[0_8px_24px_rgba(217,154,36,0.34),inset_0_1px_0_rgba(255,250,220,0.65)] transition cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  Inizia Partita
+                </button>
+              </form>
+            )}
+
+            {/* Tab 2: Create Private Lobby */}
+            {tab === 'create' && (
+              <form
+                onSubmit={handleCreateSubmit}
+                className="flex-1 flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-3.5">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="create-nickname"
+                      className="block text-[11px] font-bold uppercase tracking-wider text-amber-200/80"
+                    >
+                      Nickname
+                    </label>
+                    <input
+                      id="create-nickname"
+                      type="text"
+                      maxLength={20}
+                      value={prefs.nickname}
+                      onChange={(e) => setPrefs((p) => ({ ...p, nickname: e.target.value }))}
+                      placeholder="Il tuo nome al tavolo"
+                      className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3.5 py-2.5 text-sm font-semibold text-amber-50 placeholder:text-amber-100/35 focus:outline-none focus:border-amber-300/70 transition shadow-inner"
+                    />
+                  </div>
+
+                  <div className="rounded-2xl bg-black/25 border border-amber-200/12 p-3.5 space-y-1.5 text-xs text-amber-100/80 leading-relaxed">
+                    <p className="font-bold text-amber-200">
+                      Diventi l&apos;Host di una stanza privata fino a 8 giocatori
+                    </p>
+                    <p className="text-amber-100/65">
+                      Nella sala d&apos;attesa potrai condividere codice o link invito, aggiungere bot con difficoltà personalizzabile singolarmente e configurare vite, modalità, timer per turno e pausa fine presa.
+                    </p>
+                  </div>
+
+                  {displayError && (
+                    <div className="flex items-start gap-2 rounded-xl bg-rose-950/60 border border-rose-400/40 px-3 py-2 text-xs text-rose-200">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-300" />
+                      <span>{displayError}</span>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={onlineLoading}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 disabled:opacity-65 text-amber-950 font-extrabold text-sm sm:text-base shadow-[0_8px_24px_rgba(217,154,36,0.34),inset_0_1px_0_rgba(255,250,220,0.65)] transition cursor-pointer disabled:cursor-wait"
+                >
+                  {onlineLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Creazione stanza…
+                    </>
+                  ) : (
+                    <>
+                      <PlusCircle className="w-4 h-4" />
+                      Crea Stanza Privata
+                    </>
+                  )}
+                </button>
+              </form>
+            )}
+
+            {/* Tab 3: Join Private Lobby */}
+            {tab === 'join' && (
+              <form
+                onSubmit={handleJoinSubmit}
+                className="flex-1 flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-3.5">
+                  {inviteBanner && roomCodeInput && (
+                    <div className="rounded-xl bg-emerald-900/45 border border-emerald-400/35 px-3.5 py-2 text-xs font-semibold text-emerald-100 text-center">
+                      Sei stato invitato nella stanza{' '}
+                      <span className="font-mono font-black tracking-widest text-amber-300">
+                        {roomCodeInput}
+                      </span>
+                      : inserisci il nickname per entrare!
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="join-nickname"
+                        className="block text-[11px] font-bold uppercase tracking-wider text-amber-200/80"
+                      >
+                        Nickname
+                      </label>
+                      <input
+                        id="join-nickname"
+                        type="text"
+                        maxLength={20}
+                        value={prefs.nickname}
+                        onChange={(e) => setPrefs((p) => ({ ...p, nickname: e.target.value }))}
+                        placeholder="Il tuo nome al tavolo"
+                        className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3.5 py-2.5 text-sm font-semibold text-amber-50 placeholder:text-amber-100/35 focus:outline-none focus:border-amber-300/70 transition shadow-inner"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="room-code"
+                        className="block text-[11px] font-bold uppercase tracking-wider text-amber-200/80"
+                      >
+                        Codice Stanza
+                      </label>
+                      <input
+                        id="room-code"
+                        type="text"
+                        maxLength={8}
+                        autoCapitalize="characters"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        value={roomCodeInput}
+                        onChange={(e) => {
+                          setRoomCodeInput(
+                            normalizeRoomCode(e.target.value).slice(0, ROOM_CODE_LENGTH),
+                          );
+                          setLocalError(null);
+                          onClearOnlineError?.();
+                        }}
+                        placeholder="Es. K7M9P"
+                        className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3.5 py-2.5 text-sm font-mono font-black tracking-[0.26em] uppercase text-amber-300 placeholder:text-amber-100/30 placeholder:tracking-normal placeholder:font-sans placeholder:font-semibold focus:outline-none focus:border-amber-300/70 transition shadow-inner"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl bg-black/25 border border-amber-200/12 p-3 text-xs text-amber-100/70 leading-relaxed">
+                    Inserisci il codice da 5 caratteri condiviso dall&apos;host oppure apri direttamente il link d&apos;invito.
+                  </div>
+
+                  {displayError && (
+                    <div className="flex items-start gap-2 rounded-xl bg-rose-950/60 border border-rose-400/40 px-3 py-2 text-xs text-rose-200">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-300" />
+                      <span>{displayError}</span>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={onlineLoading}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 disabled:opacity-65 text-amber-950 font-extrabold text-sm sm:text-base shadow-[0_8px_24px_rgba(217,154,36,0.34),inset_0_1px_0_rgba(255,250,220,0.65)] transition cursor-pointer disabled:cursor-wait"
+                >
+                  {onlineLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Ingresso in corso…
+                    </>
+                  ) : (
+                    <>
+                      <LogIn className="w-4 h-4" />
+                      Entra nella Stanza
+                    </>
+                  )}
+                </button>
+              </form>
+            )}
+          </div>
+
+          {/* Bottom Secondary Buttons (Always visible on all tabs) */}
+          <div className="grid grid-cols-2 gap-2 pt-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenStats}
+              className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer"
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-amber-300" />
+              Statistiche
+            </button>
+            <button
+              type="button"
+              onClick={onOpenRules}
+              className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-emerald-300" />
+              Regole rapide
+            </button>
+          </div>
+        </div>
       </motion.div>
     </div>
   );

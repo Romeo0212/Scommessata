@@ -2,6 +2,29 @@ import type { BotDifficulty, EndConditionMode } from '@scommessata/engine';
 
 export type StatsModeKey = 'vs_bot' | 'friends';
 
+export type BotDifficultyPreset = BotDifficulty | 'mixed';
+
+export const MIXED_BOT_PATTERN: readonly BotDifficulty[] = [
+  'easy',
+  'medium',
+  'hard',
+  'medium',
+  'hard',
+  'easy',
+  'hard',
+];
+
+export function buildBotDifficulties(
+  count: number,
+  preset: BotDifficultyPreset,
+): BotDifficulty[] {
+  const safeCount = Math.max(1, Math.min(7, Math.round(count)));
+  if (preset === 'mixed') {
+    return Array.from({ length: safeCount }, (_, i) => MIXED_BOT_PATTERN[i % MIXED_BOT_PATTERN.length]);
+  }
+  return Array.from({ length: safeCount }, () => preset);
+}
+
 export interface ModeStats {
   gamesPlayed: number;
   winsSolo: number;
@@ -17,6 +40,8 @@ export interface StoredMatchPreferences {
   nickname: string;
   playerCount: number;
   botDifficulty: BotDifficulty;
+  botPreset?: BotDifficultyPreset;
+  botDifficulties?: BotDifficulty[];
   initialLives: number;
   endMode: EndConditionMode;
   fixedCyclesCount: number;
@@ -33,6 +58,8 @@ export const DEFAULT_PREFERENCES: StoredMatchPreferences = {
   nickname: 'Ospite',
   playerCount: 4,
   botDifficulty: 'medium',
+  botPreset: 'medium',
+  botDifficulties: ['medium', 'medium', 'medium'],
   initialLives: 5,
   endMode: 'first_out',
   fixedCyclesCount: 2,
@@ -87,22 +114,44 @@ export function loadLocalStore(): LocalStoreData {
     if (!raw) return createDefaultStore();
     const parsed = JSON.parse(raw) as Partial<LocalStoreData>;
     const prefs = parsed.preferences ?? DEFAULT_PREFERENCES;
+    const sanitizedPlayerCount =
+      typeof prefs.playerCount === 'number' && prefs.playerCount >= 2 && prefs.playerCount <= 8
+        ? Math.round(prefs.playerCount)
+        : DEFAULT_PREFERENCES.playerCount;
+    const sanitizedBotDifficulty: BotDifficulty =
+      prefs.botDifficulty === 'easy' ||
+      prefs.botDifficulty === 'medium' ||
+      prefs.botDifficulty === 'hard'
+        ? prefs.botDifficulty
+        : DEFAULT_PREFERENCES.botDifficulty;
+    const sanitizedBotPreset: BotDifficultyPreset =
+      prefs.botPreset === 'easy' ||
+      prefs.botPreset === 'medium' ||
+      prefs.botPreset === 'hard' ||
+      prefs.botPreset === 'mixed'
+        ? prefs.botPreset
+        : sanitizedBotDifficulty;
+    const botCount = sanitizedPlayerCount - 1;
+    const fallbackList = buildBotDifficulties(botCount, sanitizedBotPreset);
+    const sanitizedBotDifficulties: BotDifficulty[] = Array.isArray(prefs.botDifficulties)
+      ? Array.from({ length: botCount }, (_, i) => {
+          const item = prefs.botDifficulties?.[i];
+          return item === 'easy' || item === 'medium' || item === 'hard'
+            ? item
+            : fallbackList[i];
+        })
+      : fallbackList;
+
     return {
       preferences: {
         nickname:
           typeof prefs.nickname === 'string' && prefs.nickname.trim().length > 0
             ? prefs.nickname.slice(0, 20)
             : DEFAULT_PREFERENCES.nickname,
-        playerCount:
-          typeof prefs.playerCount === 'number' && prefs.playerCount >= 2 && prefs.playerCount <= 8
-            ? Math.round(prefs.playerCount)
-            : DEFAULT_PREFERENCES.playerCount,
-        botDifficulty:
-          prefs.botDifficulty === 'easy' ||
-          prefs.botDifficulty === 'medium' ||
-          prefs.botDifficulty === 'hard'
-            ? prefs.botDifficulty
-            : DEFAULT_PREFERENCES.botDifficulty,
+        playerCount: sanitizedPlayerCount,
+        botDifficulty: sanitizedBotDifficulty,
+        botPreset: sanitizedBotPreset,
+        botDifficulties: sanitizedBotDifficulties,
         initialLives:
           typeof prefs.initialLives === 'number' &&
           prefs.initialLives >= 1 &&
