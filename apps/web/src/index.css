@@ -157,6 +157,35 @@
   background: linear-gradient(155deg, #fffdf7 0%, #f7eed6 62%, #ecddb8 100%);
 }
 
+/* Discreet themed scrollbar for scrollable modal containers */
+.parlor-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(217, 174, 96, 0.34) transparent;
+}
+
+.parlor-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.parlor-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.parlor-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(217, 174, 96, 0.3);
+  border-radius: 9999px;
+  border: 1px solid rgba(19, 39, 31, 0.45);
+}
+
+.parlor-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(217, 174, 96, 0.5);
+}
+
+.parlor-scrollbar::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 /* Classic Italian ornate lattice card back */
 .card-back-pattern {
   background-color: #162447;

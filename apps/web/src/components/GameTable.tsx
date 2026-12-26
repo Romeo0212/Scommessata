@@ -274,7 +274,7 @@ function OpponentSeat({
               {player.lives}
             </span>
             <span className="text-amber-100/25">|</span>
-            <span className="text-amber-200 tabular-nums" title="Prese / Scommessa">
+            <span className="text-amber-200 tabular-nums" title="Mani / Scommessa">
               {player.tricksWon}/{player.bid ?? '–'}
             </span>
           </>
@@ -507,9 +507,9 @@ export function GameTable({
   let mobileStatusText = '';
   if (view.phase === 'DEALING') {
     statusText = view.isBlindRound
-      ? 'Distribuzione mano alla cieca…'
+      ? 'Distribuzione manche alla cieca…'
       : `Distribuzione ${view.cardsInRound} carte…`;
-    mobileStatusText = view.isBlindRound ? 'Mano alla cieca…' : 'Distribuzione…';
+    mobileStatusText = view.isBlindRound ? 'Manche alla cieca…' : 'Distribuzione…';
   } else if (view.phase === 'BIDDING' && !isHumanBidding) {
     const name = activeTurnPlayer?.name ?? '…';
     statusText = `Scommessa di ${name}`;
@@ -710,7 +710,7 @@ export function GameTable({
                       {view.currentTrick.length === 0 && (
                         <span className="text-[10px] sm:text-xs font-semibold uppercase tracking-[0.2em] text-amber-200/30 whitespace-nowrap">
                           {view.cardsInRound > 1
-                            ? `Presa ${Math.max(1, view.trickNumber)} / ${view.cardsInRound}`
+                            ? `Mano ${Math.max(1, view.trickNumber)} / ${view.cardsInRound}`
                             : 'Manche alla cieca'}
                         </span>
                       )}
@@ -735,7 +735,7 @@ export function GameTable({
                   >
                     <div className="flex items-center justify-center gap-2.5">
                       <p className="font-display text-sm sm:text-lg font-bold text-amber-100 leading-snug">
-                        Quante prese pensi di fare?
+                        Quante mani pensi di vincere?
                       </p>
                       {online?.turnTimer && (
                         <CountdownRing
@@ -920,7 +920,7 @@ export function GameTable({
                       >
                         <span className="hidden sm:inline-flex items-center gap-1.5 truncate">
                           <span className="truncate">
-                            {trickWinnerPlayer.name} vince la presa · Clicca qui o premi Spazio
+                            {trickWinnerPlayer.name} vince la mano · Clicca qui o premi Spazio
                           </span>
                           <ArrowRight className="w-3.5 h-3.5 shrink-0" />
                         </span>
@@ -948,7 +948,7 @@ export function GameTable({
                             clockOffsetMs={online.clockOffsetMs}
                             size="sm"
                             urgentThresholdSec={0}
-                            title="Prossima presa"
+                            title="Prossima mano"
                           />
                         )}
                         <span className="truncate">
@@ -1066,7 +1066,7 @@ export function GameTable({
               <span className="text-amber-200 tabular-nums">
                 {humanPlayer.tricksWon} / {humanPlayer.bid ?? '–'}
                 <span className="hidden sm:inline font-medium text-amber-100/55 ml-1">
-                  prese
+                  mani
                 </span>
               </span>
             </div>

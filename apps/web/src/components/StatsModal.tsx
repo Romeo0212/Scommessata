@@ -138,7 +138,7 @@ export function StatsModal({ onClose }: StatsModalProps) {
             <div className="col-span-2 min-w-0 rounded-xl bg-black/25 border border-white/10 p-3 sm:p-3.5 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-amber-100/60">
-                  Successo mano alla cieca (1 carta)
+                  Successo manche alla cieca (1 carta)
                 </p>
                 <p className="text-[10px] sm:text-[11px] text-amber-100/55 mt-0.5">
                   {stats.blindRoundsExact}/{stats.blindRoundsPlayed} indovinate

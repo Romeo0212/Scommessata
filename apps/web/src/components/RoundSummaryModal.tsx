@@ -66,7 +66,7 @@ export function RoundSummaryModal({
                     <span className="hidden sm:inline">Scommessa</span>
                   </th>
                   <th className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold border-b border-white/10">
-                    Prese
+                    Mani
                   </th>
                   <th className="text-center pb-2 sm:pb-2.5 px-1.5 sm:px-3 font-semibold border-b border-white/10">
                     Scarto

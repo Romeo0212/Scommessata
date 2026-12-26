@@ -559,7 +559,7 @@ export function SetupScreen({
                       Diventi l&apos;Host di una stanza privata fino a 8 giocatori
                     </p>
                     <p className="text-amber-100/65">
-                      Nella sala d&apos;attesa potrai condividere codice o link invito, aggiungere bot con difficoltà personalizzabile singolarmente e configurare vite, modalità, timer per turno e pausa fine presa.
+                      Nella sala d&apos;attesa potrai condividere codice o link invito, aggiungere bot con difficoltà personalizzabile singolarmente e configurare vite, modalità, timer per turno e pausa fine mano.
                     </p>
                   </div>
 

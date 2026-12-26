@@ -10,12 +10,12 @@ Web app responsive (desktop e mobile) per giocare al gioco di carte italiano **S
 
 - **Modalità offline `Vs Bot`:** eseguita interamente lato client (da 2 a 8 giocatori), con **3 livelli di difficoltà** (*Facile*, *Medio*, *Difficile*), preset misto e possibilità di impostare la difficoltà **individualmente per ogni singolo bot**.
 - **Lobby private multiplayer:** creazione e accesso tramite codice stanza a 5 caratteri o link di invito diretto (`?room=CODICE`), con possibilità di aggiungere bot configurabili per completare il tavolo.
-- **Mano da 1 carta alla cieca con anti-cheat server-side:** durante la fase di scommessa nella manche da 1 carta, il server invia a ciascun client una vista proiettata (`getPlayerView`) che include le carte scoperte degli avversari ma nasconde (`null`) la propria carta fino alla rivelazione.
-- **Timer e ritmo configurabili:** in lobby l'host può configurare il timer di turno (`Off`, `20s`, `30s`, `45s`) e la pausa a fine presa (`3s`, `5s` oppure avanzamento manuale dell'host), oltre a vite iniziali (`1–15`) e modalità di fine partita.
+- **Manche da 1 carta alla cieca con anti-cheat server-side:** durante la fase di scommessa nella manche da 1 carta, il server invia a ciascun client una vista proiettata (`getPlayerView`) che include le carte scoperte degli avversari ma nasconde (`null`) la propria carta fino alla rivelazione.
+- **Timer e ritmo configurabili:** in lobby l'host può configurare il timer di turno (`Off`, `20s`, `30s`, `45s`) e la pausa a fine mano (`3s`, `5s` oppure avanzamento manuale dell'host), oltre a vite iniziali (`1–15`) e modalità di fine partita.
 - **Riconnessione automatica (`sessionToken`):** gestione resiliente di ricaricamenti pagina e cadute di rete tramite token di sessione persistente (con isolamento multi-scheda tramite Web Locks API).
 - **Gestione disconnessioni in partita:** l'host può sostituire un giocatore disconnesso con un bot senza interrompere la partita, oppure rimuovere i disconnessi in lobby.
-- **UI 2.5D responsive:** tavolo in prospettiva, carte a ventaglio, animazioni fisiche con Framer Motion, flip 3D per la mano alla cieca, selettore immediato `MAX`/`MIN` per l'Asso di Denari e sistema drop-in per immagini personalizzate in `apps/web/public/cards/` con fallback vettoriale automatico.
-- **Statistiche locali separate:** salvate in `localStorage` e suddivise tra **`Vs Bot`** e **`Amici`** (partite giocate, vittorie singole ed ex-aequo, precisione scommesse, media vite perse per manche e percentuale di successo nella mano alla cieca).
+- **UI 2.5D responsive:** tavolo in prospettiva, carte a ventaglio, animazioni fisiche con Framer Motion, flip 3D per la manche alla cieca, selettore immediato `MAX`/`MIN` per l'Asso di Denari e sistema drop-in per immagini personalizzate in `apps/web/public/cards/` con fallback vettoriale automatico.
+- **Statistiche locali separate:** salvate in `localStorage` e suddivise tra **`Vs Bot`** e **`Amici`** (partite giocate, vittorie singole ed ex-aequo, precisione scommesse, media vite perse per manche e percentuale di successo nella manche alla cieca).
 
 ---
 
@@ -23,10 +23,10 @@ Web app responsive (desktop e mobile) per giocare al gioco di carte italiano **S
 
 - **Mazzo:** 40 carte italiane (4 semi × valori da `1` Asso a `10` Re). Nessuna regola stile Briscola (il `3` vale `3`, l'Asso vale `1`) e nessun obbligo di rispondere al seme.
 - **Gerarchia fissa dei semi:** `Denari > Coppe > Spade > Bastoni`. Vince sempre il seme più forte; a parità di seme, vince il valore numerico più alto.
-- **Asso di Denari (`MAX` / `MIN`):** chi lo gioca (o lo rivela nella mano alla cieca) sceglie se farlo valere come **Massima** (batte anche il Re di Denari) oppure **Minima** (perde anche contro l'Asso di Bastoni).
-- **Sequenza delle manche:** si distribuiscono ciclicamente **5 → 4 → 3 → 2 → 1 (alla cieca)** carte, rimescolando l'intero mazzo prima di ogni manche. Con esattamente 5 giocatori attivi, al passaggio dalla mano da `1` a quella da `5` il mazziere salta un posto per evitare che lo stesso giocatore dichiari sempre per ultimo sullo stesso numero di carte.
-- **Scommesse e vincolo del mazziere:** a turno ciascuno dichiara quante prese conta di fare (`0..C`). Il mazziere (ultimo a dichiarare) **non può** scegliere il numero che renderebbe la somma delle dichiarazioni uguale al numero di carte della manche (`C`).
-- **Calcolo penalità e vittoria:** a fine manche ogni giocatore perde un numero di vite pari allo scarto `|scommessa - prese|`. La partita può terminare al primo giocatore che arriva a `<= 0` vite (`first_out`), dopo un numero fisso di giri completi (`fixed_cycles`) o a eliminazione fino all'ultimo rimasto (`last_standing`, con spettatori a carte scoperte). In caso di parità al primo posto la vittoria è sempre **ex-aequo**.
+- **Asso di Denari (`MAX` / `MIN`):** chi lo gioca (o lo rivela nella manche alla cieca) sceglie se farlo valere come **Massima** (batte anche il Re di Denari) oppure **Minima** (perde anche contro l'Asso di Bastoni).
+- **Sequenza delle manche:** si distribuiscono ciclicamente **5 → 4 → 3 → 2 → 1 (alla cieca)** carte, rimescolando l'intero mazzo prima di ogni manche. Con esattamente 5 giocatori attivi, al passaggio dalla manche da `1` a quella da `5` il mazziere salta un posto per evitare che lo stesso giocatore dichiari sempre per ultimo sullo stesso numero di carte.
+- **Scommesse e vincolo del mazziere:** a turno ciascuno dichiara quante mani conta di vincere (`0..C`). Il mazziere (ultimo a dichiarare) **non può** scegliere il numero che renderebbe la somma delle dichiarazioni uguale al numero di carte della manche (`C`).
+- **Calcolo penalità e vittoria:** a fine manche ogni giocatore perde un numero di vite pari allo scarto `|scommessa - mani|`. La partita può terminare al primo giocatore che arriva a `<= 0` vite (`first_out`), dopo un numero fisso di giri completi (`fixed_cycles`) o a eliminazione fino all'ultimo rimasto (`last_standing`, con spettatori a carte scoperte). In caso di parità al primo posto la vittoria è sempre **ex-aequo**.
 
 ---
 
@@ -46,7 +46,7 @@ scommessata/
 ```
 
 - **`packages/engine` (`@scommessata/engine`):** TypeScript puro senza dipendenze DOM o di rete; espone FSM di gioco, gerarchia carte, bot su 3 livelli, funzione di sanitizzazione `getPlayerView`, tipi del protocollo WebSocket e suite di test unitari con **Vitest**.
-- **`apps/server` (`@scommessata/server`):** Cloudflare Worker con Durable Object SQLite (`ScommessataRoom`, via `partyserver`), WebSocket hibernation e Durable Object Alarms per timer di turno, pause di presa e turni dei bot; testato con **Vitest**.
+- **`apps/server` (`@scommessata/server`):** Cloudflare Worker con Durable Object SQLite (`ScommessataRoom`, via `partyserver`), WebSocket hibernation e Durable Object Alarms per timer di turno, pause di fine mano e turni dei bot; testato con **Vitest**.
 - **`apps/web` (`@scommessata/web`):** React 19, TypeScript, Vite, Tailwind CSS v4, Framer Motion, Lucide React e `partysocket`. Supporta asset grafici personalizzati configurabili in `apps/web/src/config/cardsConfig.ts`.
 
 ---

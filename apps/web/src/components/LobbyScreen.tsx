@@ -505,7 +505,7 @@ export function LobbyScreen({
 
                 <div className="space-y-1">
                   <span className="block text-[11px] font-semibold text-amber-100/80">
-                    Pausa fine presa
+                    Pausa fine mano
                   </span>
                   <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-black/30 border border-amber-100/12">
                     {TRICK_PAUSE_OPTIONS.map((opt) => (
