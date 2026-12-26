@@ -20,7 +20,9 @@ export function App() {
   const [showStats, setShowStats] = useState(false);
   const [showRules, setShowRules] = useState(false);
 
-  const game = useOfflineGame();
+  // Offline mode pauses manually on TRICK_RESULT (click or Spacebar).
+  // Milestone 2 multiplayer lobbies can pass a numeric auto-advance timer here.
+  const game = useOfflineGame({ trickResultAutoAdvanceMs: null });
 
   const handleStartMatch = (prefs: StoredMatchPreferences) => {
     setPreferences(prefs);
@@ -29,7 +31,7 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen text-amber-50">
+    <div className="h-[100dvh] w-full overflow-hidden text-amber-50">
       {!game.view ? (
         <SetupScreen
           initialPreferences={preferences}
@@ -42,10 +44,12 @@ export function App() {
           view={game.view}
           humanId={HUMAN_PLAYER_ID}
           skipToastMessage={game.skipToastMessage}
+          isModalOpen={showStats || showRules}
           onDismissSkipToast={game.dismissSkipToast}
           onSubmitBid={game.submitBid}
           onPlayCard={game.playCard}
           onChooseBlindAce={game.chooseBlindAce}
+          onAdvanceAfterTrick={game.advanceAfterTrick}
           onOpenRules={() => setShowRules(true)}
           onExit={game.exitToMenu}
         />

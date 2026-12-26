@@ -13,10 +13,10 @@ export function RulesModal({ onClose }: RulesModalProps) {
         initial={{ opacity: 0, scale: 0.94, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.94, y: 12 }}
-        className="w-full max-w-lg rounded-2xl border border-amber-400/25 bg-[#0c201b] text-amber-50 shadow-2xl overflow-hidden"
+        className="parlor-panel w-full max-w-lg rounded-2xl text-amber-50 overflow-hidden"
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
-          <h2 className="text-lg font-bold tracking-tight text-amber-200">Regole rapide</h2>
+          <h2 className="font-display text-lg font-bold tracking-tight text-amber-100">Regole rapide</h2>
           <button
             type="button"
             onClick={onClose}

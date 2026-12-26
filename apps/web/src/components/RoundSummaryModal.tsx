@@ -18,14 +18,14 @@ export function RoundSummaryModal({
       <motion.div
         initial={{ opacity: 0, scale: 0.94, y: 18 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="w-full max-w-lg rounded-2xl border border-amber-400/30 bg-[#0b1f1a]/95 text-amber-50 shadow-2xl overflow-hidden"
+        className="parlor-panel w-full max-w-lg rounded-2xl text-amber-50 overflow-hidden"
       >
         <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-widest text-amber-300/80">
               Giro {summary.cycleNumber} · Manche {summary.roundNumber}
             </p>
-            <h2 className="text-lg font-extrabold text-white flex items-center gap-2 mt-0.5">
+            <h2 className="font-display text-lg font-bold text-amber-50 flex items-center gap-2 mt-0.5">
               Riepilogo fine manche
               {summary.isBlindRound && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/20 text-sky-200 border border-sky-400/30">

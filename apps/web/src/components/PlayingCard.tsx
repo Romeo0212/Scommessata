@@ -10,15 +10,28 @@ import {
 } from '../config/cardsConfig';
 import { SuitIcon } from './SuitIcon';
 
-export type CardSize = 'xs' | 'sm' | 'md' | 'lg';
+export type CardSize =
+  | 'xs'
+  | 'sm'
+  | 'md'
+  | 'lg'
+  | 'hand'
+  | 'trick'
+  | 'blind'
+  | 'opp-blind'
+  | 'opp-mini';
 
-const SIZE_CLASSES: Record<CardSize, { box: string; rank: string; suitSm: string; suitLg: string; label: string }> = {
+const SIZE_CLASSES: Record<
+  CardSize,
+  { box: string; rank: string; suitSm: string; suitLg: string; label: string; pad: string }
+> = {
   xs: {
     box: 'w-9 h-[58px] rounded-md',
     rank: 'text-[10px]',
     suitSm: 'w-2.5 h-2.5',
     suitLg: 'w-5 h-5',
     label: 'hidden',
+    pad: 'p-0.5',
   },
   sm: {
     box: 'w-12 h-[78px] sm:w-14 sm:h-[90px] rounded-lg',
@@ -26,6 +39,7 @@ const SIZE_CLASSES: Record<CardSize, { box: string; rank: string; suitSm: string
     suitSm: 'w-3 h-3',
     suitLg: 'w-7 h-7',
     label: 'text-[7px]',
+    pad: 'p-1',
   },
   md: {
     box: 'w-[68px] h-[108px] sm:w-[78px] sm:h-[124px] rounded-xl',
@@ -33,6 +47,7 @@ const SIZE_CLASSES: Record<CardSize, { box: string; rank: string; suitSm: string
     suitSm: 'w-3.5 h-3.5 sm:w-4 sm:h-4',
     suitLg: 'w-9 h-9 sm:w-11 sm:h-11',
     label: 'text-[9px] sm:text-[10px]',
+    pad: 'p-1 sm:p-1.5',
   },
   lg: {
     box: 'w-[86px] h-[138px] sm:w-[104px] sm:h-[166px] rounded-xl',
@@ -40,6 +55,47 @@ const SIZE_CLASSES: Record<CardSize, { box: string; rank: string; suitSm: string
     suitSm: 'w-4 h-4 sm:w-5 sm:h-5',
     suitLg: 'w-12 h-12 sm:w-14 sm:h-14',
     label: 'text-[10px] sm:text-[11px]',
+    pad: 'p-1.5',
+  },
+  hand: {
+    box: 'card-size-hand rounded-lg sm:rounded-xl',
+    rank: 'text-xs sm:text-sm md:text-base',
+    suitSm: 'w-3 h-3 sm:w-3.5 sm:h-3.5',
+    suitLg: 'w-7 h-7 sm:w-9 sm:h-9 md:w-11 md:h-11',
+    label: 'hidden sm:block text-[8px] md:text-[9px]',
+    pad: 'p-1 sm:p-1.5',
+  },
+  trick: {
+    box: 'card-size-trick rounded-lg sm:rounded-xl',
+    rank: 'text-[11px] sm:text-xs md:text-sm',
+    suitSm: 'w-2.5 h-2.5 sm:w-3.5 sm:h-3.5',
+    suitLg: 'w-6 h-6 sm:w-8 sm:h-8',
+    label: 'hidden sm:block text-[7px] md:text-[8px]',
+    pad: 'p-0.5 sm:p-1',
+  },
+  blind: {
+    box: 'card-size-blind rounded-xl',
+    rank: 'text-sm sm:text-base md:text-lg',
+    suitSm: 'w-3.5 h-3.5 sm:w-4 sm:h-4',
+    suitLg: 'w-9 h-9 sm:w-12 sm:h-12',
+    label: 'text-[8px] sm:text-[10px]',
+    pad: 'p-1 sm:p-1.5',
+  },
+  'opp-blind': {
+    box: 'card-size-opp-blind rounded-md sm:rounded-lg',
+    rank: 'text-[9px] sm:text-[10px]',
+    suitSm: 'w-2 h-2 sm:w-2.5 sm:h-2.5',
+    suitLg: 'w-4 h-4 sm:w-5 sm:h-5',
+    label: 'hidden',
+    pad: 'p-0.5',
+  },
+  'opp-mini': {
+    box: 'card-size-opp-mini rounded-[4px]',
+    rank: 'text-[8px]',
+    suitSm: 'w-2 h-2',
+    suitLg: 'w-3 h-3',
+    label: 'hidden',
+    pad: 'p-[2px]',
   },
 };
 
@@ -68,13 +124,13 @@ function CardFaceContent({ card, size }: { card: Card; size: CardSize }) {
 
   return (
     <div
-      className={`relative w-full h-full rounded-[inherit] parchment-card flex flex-col justify-between p-1 sm:p-1.5 select-none border ${
-        aceDenari ? 'border-amber-500/90' : 'border-stone-400/80'
+      className={`relative w-full h-full rounded-[inherit] parchment-card flex flex-col justify-between ${s.pad} select-none border ${
+        aceDenari ? 'border-amber-500/95' : 'border-stone-400/80'
       }`}
     >
       {/* Subtle decorative inner frame */}
       <div
-        className="pointer-events-none absolute inset-[3px] rounded-[inherit] border opacity-55"
+        className="pointer-events-none absolute inset-[2px] sm:inset-[3px] rounded-[inherit] border opacity-45"
         style={{ borderColor: aceDenari ? '#d97706' : meta.primaryColor }}
       />
 
@@ -92,7 +148,7 @@ function CardFaceContent({ card, size }: { card: Card; size: CardSize }) {
       {/* Center artwork */}
       <div className="relative flex flex-col items-center justify-center my-auto gap-0.5">
         <div
-          className="rounded-full p-1 flex items-center justify-center"
+          className="rounded-full p-0.5 sm:p-1 flex items-center justify-center"
           style={{ backgroundColor: meta.bgTint }}
         >
           <SuitIcon suit={card.suit} className={s.suitLg} />
@@ -119,7 +175,7 @@ function CardFaceContent({ card, size }: { card: Card; size: CardSize }) {
   );
 }
 
-function CardBackContent() {
+function CardBackContent({ compact = false }: { compact?: boolean }) {
   const [imgFailed, setImgFailed] = useState(false);
   const src = getCardBackImagePath();
 
@@ -140,11 +196,17 @@ function CardBackContent() {
   }
 
   return (
-    <div className="relative w-full h-full rounded-[inherit] card-back-pattern border border-amber-300/60 p-1 flex items-center justify-center select-none">
+    <div
+      className={`relative w-full h-full rounded-[inherit] card-back-pattern border border-amber-300/60 flex items-center justify-center select-none ${
+        compact ? 'p-[2px]' : 'p-1'
+      }`}
+    >
       <div className="w-full h-full rounded-[inherit] border border-amber-400/50 flex items-center justify-center bg-[#0f1d3a]/35">
-        <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-full border border-amber-300/75 rotate-45 flex items-center justify-center bg-amber-400/10">
-          <div className="w-2 h-2 rounded-full bg-amber-300/80" />
-        </div>
+        {!compact && (
+          <div className="w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-amber-300/75 rotate-45 flex items-center justify-center bg-amber-400/10">
+            <div className="w-1.5 h-1.5 rounded-full bg-amber-300/80" />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -179,6 +241,7 @@ export function PlayingCard({
   onClick,
 }: PlayingCardProps) {
   const sizeClass = SIZE_CLASSES[size].box;
+  const compactBack = size === 'xs' || size === 'opp-mini';
   const showBack = faceDown || card === null;
   const isSpecialAce = card !== null && isAceOfDenari(card);
 
@@ -190,10 +253,10 @@ export function PlayingCard({
         : '';
 
   const ringClass = highlightWinner
-    ? 'ring-2 ring-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.65)]'
+    ? 'ring-2 ring-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.72)]'
     : selected
-      ? 'ring-2 ring-amber-400 shadow-[0_12px_26px_rgba(0,0,0,0.55)]'
-      : 'shadow-[0_6px_16px_rgba(0,0,0,0.45)]';
+      ? 'ring-2 ring-amber-300 shadow-[0_14px_28px_rgba(0,0,0,0.58)]'
+      : 'shadow-[0_6px_16px_rgba(0,0,0,0.48)]';
 
   const interactiveClass =
     interactive && !disabled
@@ -212,7 +275,7 @@ export function PlayingCard({
           transition={{ duration: 0.65, type: 'spring', stiffness: 150, damping: 18 }}
         >
           <div className="card-3d-face absolute inset-0 rounded-[inherit]">
-            <CardBackContent />
+            <CardBackContent compact={compactBack} />
           </div>
           <div className="card-3d-face card-3d-front absolute inset-0 rounded-[inherit]">
             <CardFaceContent card={card} size={size} />
@@ -220,7 +283,7 @@ export function PlayingCard({
         </motion.div>
       </div>
     ) : showBack || card === null ? (
-      <CardBackContent />
+      <CardBackContent compact={compactBack} />
     ) : (
       <CardFaceContent card={card} size={size} />
     );

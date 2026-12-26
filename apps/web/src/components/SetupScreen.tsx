@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { BarChart3, BookOpen, Play, Sparkles } from 'lucide-react';
+import { BarChart3, BookOpen, Play } from 'lucide-react';
 import type { BotDifficulty, EndConditionMode } from '@scommessata/engine';
 import { SuitIcon } from './SuitIcon';
 import type { StoredMatchPreferences } from '../storage/statsStorage';
@@ -12,27 +12,27 @@ interface SetupScreenProps {
   onOpenRules: () => void;
 }
 
-const DIFFICULTY_OPTIONS: Array<{ value: BotDifficulty; label: string; hint: string }> = [
-  { value: 'easy', label: 'Facile', hint: 'Relax' },
-  { value: 'medium', label: 'Medio', hint: 'Equilibrato' },
-  { value: 'hard', label: 'Difficile', hint: 'Strategico' },
+const DIFFICULTY_OPTIONS: Array<{ value: BotDifficulty; label: string }> = [
+  { value: 'easy', label: 'Facile' },
+  { value: 'medium', label: 'Medio' },
+  { value: 'hard', label: 'Difficile' },
 ];
 
 const END_MODE_OPTIONS: Array<{ value: EndConditionMode; label: string; desc: string }> = [
   {
     value: 'first_out',
     label: 'Primo eliminato',
-    desc: 'Termina appena qualcuno scende a ≤ 0 vite.',
+    desc: 'La partita finisce appena un giocatore scende a ≤ 0 vite.',
   },
   {
     value: 'fixed_cycles',
     label: 'Giri fissi',
-    desc: 'Numero prefissato di giri completi 5-4-3-2-1.',
+    desc: 'Si giocano un numero prefissato di giri completi (5→4→3→2→1).',
   },
   {
     value: 'last_standing',
     label: 'Ultimo in piedi',
-    desc: 'Chi arriva a ≤ 0 vite esce; vince l’ultimo rimasto.',
+    desc: 'Chi arriva a ≤ 0 vite diventa spettatore; vince l’ultimo rimasto.',
   },
 ];
 
@@ -44,6 +44,9 @@ export function SetupScreen({
 }: SetupScreenProps) {
   const [prefs, setPrefs] = useState<StoredMatchPreferences>(initialPreferences);
 
+  const activeEndMode =
+    END_MODE_OPTIONS.find((m) => m.value === prefs.endMode) ?? END_MODE_OPTIONS[0];
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onStart({
@@ -53,66 +56,70 @@ export function SetupScreen({
   };
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-4 py-8 relative overflow-hidden">
-      {/* Subtle decorative ambient glow */}
-      <div className="pointer-events-none absolute -top-32 left-1/2 -translate-x-1/2 w-[560px] h-[360px] rounded-full bg-emerald-500/15 blur-3xl" />
+    <div className="h-[100dvh] w-full overflow-hidden flex flex-col items-center justify-center px-3 sm:px-6 py-2.5 sm:py-4 relative">
+      {/* Warm lamp ambient halo */}
+      <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[540px] h-[300px] rounded-full bg-amber-300/10 blur-3xl" />
 
       <motion.div
-        initial={{ opacity: 0, y: 18 }}
+        initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
-        className="relative w-full max-w-xl"
+        transition={{ duration: 0.35 }}
+        className="relative w-full max-w-2xl flex flex-col items-center gap-3 sm:gap-4"
       >
-        {/* Header */}
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400/10 border border-amber-300/25 text-amber-200 text-xs font-semibold mb-3">
-            <Sparkles className="w-3.5 h-3.5" />
-            Mazzo italiano 40 carte · Offline vs Bot
-          </div>
-          <h1 className="text-4xl sm:text-5xl font-black tracking-tight text-white drop-shadow">
+        {/* Elegant Parlor Title Header */}
+        <header className="text-center flex flex-col items-center gap-1.5 sm:gap-2">
+          <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-amber-50 drop-shadow-[0_2px_12px_rgba(0,0,0,0.55)] leading-none">
             Scommessata
           </h1>
-          <div className="flex items-center justify-center gap-2.5 mt-3 opacity-90">
-            <SuitIcon suit="DENARI" className="w-5 h-5" />
-            <SuitIcon suit="COPPE" className="w-5 h-5" />
-            <SuitIcon suit="SPADE" className="w-5 h-5" />
-            <SuitIcon suit="BASTONI" className="w-5 h-5" />
+          <div className="flex items-center gap-3 w-48 sm:w-56">
+            <span className="h-px flex-1 bg-gradient-to-r from-transparent to-amber-300/50" />
+            <div className="flex items-center gap-2">
+              <SuitIcon suit="DENARI" className="w-4 h-4" />
+              <SuitIcon suit="COPPE" className="w-4 h-4" />
+              <SuitIcon suit="SPADE" className="w-4 h-4" />
+              <SuitIcon suit="BASTONI" className="w-4 h-4" />
+            </div>
+            <span className="h-px flex-1 bg-gradient-to-l from-transparent to-amber-300/50" />
           </div>
-        </div>
+          <p className="text-[11px] sm:text-xs font-medium text-amber-100/65 tracking-wide">
+            Mazzo italiano da 40 carte · Tavolo contro i bot
+          </p>
+        </header>
 
-        {/* Config Card */}
+        {/* Compact Parlor Form */}
         <form
           onSubmit={handleSubmit}
-          className="rounded-3xl border border-amber-400/25 bg-[#0b1f1a]/90 backdrop-blur-md p-5 sm:p-7 shadow-2xl space-y-5"
+          className="parlor-panel w-full rounded-3xl p-4 sm:p-6 space-y-3.5 sm:space-y-4"
         >
-          {/* Nickname */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor="nickname"
-              className="block text-xs font-bold uppercase tracking-wider text-amber-200/85"
-            >
-              Nickname (Ospite)
-            </label>
-            <input
-              id="nickname"
-              type="text"
-              maxLength={20}
-              value={prefs.nickname}
-              onChange={(e) => setPrefs((p) => ({ ...p, nickname: e.target.value }))}
-              placeholder="Il tuo nome al tavolo"
-              className="w-full rounded-xl bg-black/35 border border-white/15 px-4 py-2.5 text-sm font-semibold text-white placeholder:text-amber-100/35 focus:outline-none focus:border-amber-400/70 transition"
-            />
-          </div>
+          {/* 2-Column Balanced Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-x-5 sm:gap-y-4">
+            {/* Nickname */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="nickname"
+                className="block text-[11px] font-bold uppercase tracking-wider text-amber-200/80"
+              >
+                Nickname
+              </label>
+              <input
+                id="nickname"
+                type="text"
+                maxLength={20}
+                value={prefs.nickname}
+                onChange={(e) => setPrefs((p) => ({ ...p, nickname: e.target.value }))}
+                placeholder="Il tuo nome al tavolo"
+                className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3.5 py-2 text-sm font-semibold text-amber-50 placeholder:text-amber-100/35 focus:outline-none focus:border-amber-300/70 transition shadow-inner"
+              />
+            </div>
 
-          {/* Players & Initial Lives */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-2">
+            {/* Players Count */}
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-amber-200/85">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
                   Giocatori
                 </span>
-                <span className="text-sm font-black text-amber-300 tabular-nums">
-                  {prefs.playerCount}
+                <span className="text-xs font-extrabold text-amber-300 tabular-nums">
+                  {prefs.playerCount} al tavolo
                 </span>
               </div>
               <div className="grid grid-cols-7 gap-1">
@@ -121,10 +128,10 @@ export function SetupScreen({
                     key={n}
                     type="button"
                     onClick={() => setPrefs((p) => ({ ...p, playerCount: n }))}
-                    className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    className={`h-9 rounded-lg text-xs font-bold transition cursor-pointer ${
                       prefs.playerCount === n
-                        ? 'bg-amber-400 text-amber-950 shadow'
-                        : 'bg-black/30 text-amber-100/75 border border-white/10 hover:bg-white/10'
+                        ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-amber-950 shadow-md'
+                        : 'bg-black/25 text-amber-100/75 border border-amber-100/12 hover:bg-white/10'
                     }`}
                   >
                     {n}
@@ -133,146 +140,138 @@ export function SetupScreen({
               </div>
             </div>
 
-            <div className="space-y-2">
+            {/* Initial Lives */}
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-amber-200/85">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
                   Vite iniziali
                 </span>
-                <span className="text-sm font-black text-emerald-300 tabular-nums">
-                  {prefs.initialLives}
+                <span className="text-xs font-extrabold text-amber-300 tabular-nums">
+                  {prefs.initialLives} {prefs.initialLives === 1 ? 'vita' : 'vite'}
                 </span>
               </div>
-              <input
-                type="range"
-                min={1}
-                max={15}
-                value={prefs.initialLives}
-                onChange={(e) =>
-                  setPrefs((p) => ({ ...p, initialLives: Number(e.target.value) }))
-                }
-                className="w-full accent-amber-400 cursor-pointer mt-2"
-              />
-              <div className="flex justify-between text-[10px] text-amber-100/45 font-mono">
-                <span>1</span>
-                <span>5</span>
-                <span>10</span>
-                <span>15</span>
+              <div className="pt-1">
+                <input
+                  type="range"
+                  min={1}
+                  max={15}
+                  value={prefs.initialLives}
+                  onChange={(e) =>
+                    setPrefs((p) => ({ ...p, initialLives: Number(e.target.value) }))
+                  }
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+                <div className="flex justify-between text-[10px] text-amber-100/45 font-medium -mt-0.5">
+                  <span>1</span>
+                  <span>5</span>
+                  <span>10</span>
+                  <span>15</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Bot Difficulty (segmented) */}
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
+                Difficoltà Bot
+              </span>
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/30 border border-amber-100/12">
+                {DIFFICULTY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setPrefs((p) => ({ ...p, botDifficulty: opt.value }))}
+                    className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      prefs.botDifficulty === opt.value
+                        ? 'bg-emerald-700/90 text-amber-50 border border-amber-300/35 shadow'
+                        : 'text-amber-100/70 hover:text-amber-50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
           </div>
 
-          {/* Bot Difficulty */}
-          <div className="space-y-2">
-            <span className="block text-xs font-bold uppercase tracking-wider text-amber-200/85">
-              Difficoltà Bot
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              {DIFFICULTY_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setPrefs((p) => ({ ...p, botDifficulty: opt.value }))}
-                  className={`py-2.5 px-2 rounded-xl border text-center transition cursor-pointer ${
-                    prefs.botDifficulty === opt.value
-                      ? 'bg-emerald-700/80 border-emerald-400/70 text-white shadow'
-                      : 'bg-black/25 border-white/10 text-amber-100/75 hover:bg-white/10'
-                  }`}
-                >
-                  <div className="text-xs font-bold">{opt.label}</div>
-                  <div className="text-[10px] opacity-70 mt-0.5">{opt.hint}</div>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* End Mode */}
-          <div className="space-y-2">
-            <span className="block text-xs font-bold uppercase tracking-wider text-amber-200/85">
+          {/* End Mode — Single Compact Segmented Row + 1 Dynamic Description Line */}
+          <div className="space-y-2 pt-0.5 border-t border-amber-200/12">
+            <span className="block text-[11px] font-bold uppercase tracking-wider text-amber-200/80 pt-2.5">
               Modalità di fine partita
             </span>
-            <div className="space-y-1.5">
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/30 border border-amber-100/12">
               {END_MODE_OPTIONS.map((mode) => (
                 <button
                   key={mode.value}
                   type="button"
                   onClick={() => setPrefs((p) => ({ ...p, endMode: mode.value }))}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-3 ${
+                  className={`py-2 px-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition cursor-pointer leading-tight ${
                     prefs.endMode === mode.value
-                      ? 'bg-amber-400/15 border-amber-400/50 text-white'
-                      : 'bg-black/25 border-white/10 text-amber-100/75 hover:bg-white/5'
+                      ? 'bg-gradient-to-b from-amber-300/95 to-amber-500/90 text-amber-950 shadow'
+                      : 'text-amber-100/70 hover:text-amber-50 hover:bg-white/5'
                   }`}
                 >
-                  <div>
-                    <div className="text-xs font-bold">{mode.label}</div>
-                    <div className="text-[11px] opacity-70 mt-0.5">{mode.desc}</div>
-                  </div>
-                  <span
-                    className={`w-4 h-4 rounded-full border shrink-0 flex items-center justify-center ${
-                      prefs.endMode === mode.value
-                        ? 'border-amber-300 bg-amber-400'
-                        : 'border-white/25'
-                    }`}
-                  >
-                    {prefs.endMode === mode.value && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-950" />
-                    )}
-                  </span>
+                  {mode.label}
                 </button>
               ))}
             </div>
 
-            {prefs.endMode === 'fixed_cycles' && (
-              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-black/25 border border-white/10">
-                <span className="text-xs text-amber-100/80 font-medium">
-                  Numero di giri completi (5→1)
-                </span>
-                <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 min-h-[28px] px-1">
+              <p className="text-[11px] sm:text-xs text-amber-100/70 leading-snug">
+                {activeEndMode.desc}
+              </p>
+              {prefs.endMode === 'fixed_cycles' && (
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="text-[10px] font-bold uppercase text-amber-200/70 mr-0.5">
+                    Giri:
+                  </span>
                   {[1, 2, 3, 4].map((c) => (
                     <button
                       key={c}
                       type="button"
                       onClick={() => setPrefs((p) => ({ ...p, fixedCyclesCount: c }))}
-                      className={`w-8 h-8 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      className={`w-7 h-7 rounded-lg text-xs font-bold transition cursor-pointer ${
                         prefs.fixedCyclesCount === c
-                          ? 'bg-amber-400 text-amber-950'
-                          : 'bg-white/10 text-amber-100/75 hover:bg-white/15'
+                          ? 'bg-amber-400 text-amber-950 shadow'
+                          : 'bg-black/30 text-amber-100/75 border border-amber-100/15 hover:bg-white/10'
                       }`}
                     >
                       {c}
                     </button>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
-          {/* Primary Action */}
-          <button
-            type="submit"
-            className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl bg-gradient-to-r from-amber-400 to-amber-300 hover:from-amber-300 hover:to-amber-200 text-amber-950 font-black text-base shadow-[0_8px_28px_rgba(245,158,11,0.35)] transition cursor-pointer"
-          >
-            <Play className="w-5 h-5 fill-current" />
-            Inizia Partita
-          </button>
+          {/* Actions */}
+          <div className="space-y-2 pt-0.5">
+            <button
+              type="submit"
+              className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-sm sm:text-base shadow-[0_8px_24px_rgba(217,154,36,0.34),inset_0_1px_0_rgba(255,250,220,0.65)] transition cursor-pointer"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              Inizia Partita
+            </button>
 
-          {/* Secondary actions */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={onOpenStats}
-              className="flex items-center justify-center gap-2 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-amber-100 text-xs font-semibold transition cursor-pointer"
-            >
-              <BarChart3 className="w-4 h-4 text-amber-300" />
-              Statistiche locali
-            </button>
-            <button
-              type="button"
-              onClick={onOpenRules}
-              className="flex items-center justify-center gap-2 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-amber-100 text-xs font-semibold transition cursor-pointer"
-            >
-              <BookOpen className="w-4 h-4 text-emerald-300" />
-              Regole rapide
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onOpenStats}
+                className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer"
+              >
+                <BarChart3 className="w-3.5 h-3.5 text-amber-300" />
+                Statistiche
+              </button>
+              <button
+                type="button"
+                onClick={onOpenRules}
+                className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-emerald-300" />
+                Regole rapide
+              </button>
+            </div>
           </div>
         </form>
       </motion.div>

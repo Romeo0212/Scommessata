@@ -31,6 +31,10 @@ const BOT_NAMES = [
   'Elena',
 ];
 
+function randomDelay(minMs: number, maxMs: number): number {
+  return Math.round(minMs + Math.random() * (maxMs - minMs));
+}
+
 function buildMatchPlayers(prefs: StoredMatchPreferences): PlayerSetup[] {
   const players: PlayerSetup[] = [
     {
@@ -53,6 +57,15 @@ function buildMatchPlayers(prefs: StoredMatchPreferences): PlayerSetup[] {
   return players;
 }
 
+export interface UseOfflineGameOptions {
+  /**
+   * Auto-advance delay in ms for `TRICK_RESULT`.
+   * - `null` (default offline): pause until manual click or Spacebar press.
+   * - number >= 0: automatically advance after the configured ms (ready for Milestone 2 lobbies).
+   */
+  trickResultAutoAdvanceMs?: number | null;
+}
+
 export interface UseOfflineGameResult {
   view: PlayerView | null;
   lastPreferences: StoredMatchPreferences | null;
@@ -64,10 +77,13 @@ export interface UseOfflineGameResult {
   submitBid: (bid: number) => void;
   playCard: (cardId: CardId, aceChoice?: AceChoice) => void;
   chooseBlindAce: (aceChoice: AceChoice) => void;
+  advanceAfterTrick: () => void;
   advanceAfterRound: () => void;
 }
 
-export function useOfflineGame(): UseOfflineGameResult {
+export function useOfflineGame(options: UseOfflineGameOptions = {}): UseOfflineGameResult {
+  const { trickResultAutoAdvanceMs = null } = options;
+
   const [state, setState] = useState<GameState | null>(null);
   const [lastPreferences, setLastPreferences] = useState<StoredMatchPreferences | null>(null);
   const [skipToastMessage, setSkipToastMessage] = useState<string | null>(null);
@@ -150,6 +166,13 @@ export function useOfflineGame(): UseOfflineGameResult {
     });
   }, []);
 
+  const advanceAfterTrick = useCallback(() => {
+    setState((prev) => {
+      if (!prev || prev.phase !== 'TRICK_RESULT') return prev;
+      return applyAction(prev, { type: 'ADVANCE_AFTER_TRICK' });
+    });
+  }, []);
+
   const advanceAfterRound = useCallback(() => {
     setState((prev) => {
       if (!prev || prev.phase !== 'ROUND_SUMMARY') return prev;
@@ -206,14 +229,19 @@ export function useOfflineGame(): UseOfflineGameResult {
     }
   }, [state]);
 
-  // Automated FSM progression for dealing, bot turns, blind reveal, and trick pause
+  // Automated FSM progression for dealing, human-paced bot turns, blind reveal,
+  // and optional auto-advance on TRICK_RESULT
   useEffect(() => {
     if (!state) return undefined;
 
     if (state.phase === 'DEALING') {
       const delay = state.isBlindRound ? 750 : 650;
       const timer = window.setTimeout(() => {
-        setState((prev) => (prev && prev.phase === 'DEALING' ? applyAction(prev, { type: 'FINISH_DEALING' }) : prev));
+        setState((prev) =>
+          prev && prev.phase === 'DEALING'
+            ? applyAction(prev, { type: 'FINISH_DEALING' })
+            : prev,
+        );
       }, delay);
       return () => window.clearTimeout(timer);
     }
@@ -225,19 +253,22 @@ export function useOfflineGame(): UseOfflineGameResult {
             ? applyAction(prev, { type: 'RESOLVE_BLIND_REVEAL' })
             : prev,
         );
-      }, 1500);
+      }, 1450);
       return () => window.clearTimeout(timer);
     }
 
     if (state.phase === 'TRICK_RESULT') {
-      const timer = window.setTimeout(() => {
-        setState((prev) =>
-          prev && prev.phase === 'TRICK_RESULT'
-            ? applyAction(prev, { type: 'ADVANCE_AFTER_TRICK' })
-            : prev,
-        );
-      }, state.isBlindRound ? 2000 : 1450);
-      return () => window.clearTimeout(timer);
+      if (trickResultAutoAdvanceMs !== null && trickResultAutoAdvanceMs >= 0) {
+        const timer = window.setTimeout(() => {
+          setState((prev) =>
+            prev && prev.phase === 'TRICK_RESULT'
+              ? applyAction(prev, { type: 'ADVANCE_AFTER_TRICK' })
+              : prev,
+          );
+        }, trickResultAutoAdvanceMs);
+        return () => window.clearTimeout(timer);
+      }
+      return undefined;
     }
 
     if (state.phase === 'BLIND_ACE_CHOICE' && state.blindAcePlayerId) {
@@ -251,7 +282,7 @@ export function useOfflineGame(): UseOfflineGameResult {
             const action = getBotAction(prev, prev.blindAcePlayerId);
             return action ? applyAction(prev, action) : prev;
           });
-        }, 900);
+        }, randomDelay(850, 1150));
         return () => window.clearTimeout(timer);
       }
       return undefined;
@@ -263,7 +294,8 @@ export function useOfflineGame(): UseOfflineGameResult {
     ) {
       const current = state.players.find((p) => p.id === state.turnPlayerId);
       if (current?.isBot) {
-        const delay = state.phase === 'BIDDING' ? 680 : 760;
+        const delay =
+          state.phase === 'BIDDING' ? randomDelay(650, 1050) : randomDelay(700, 1050);
         const timer = window.setTimeout(() => {
           setState((prev) => {
             if (!prev || !prev.turnPlayerId) return prev;
@@ -277,7 +309,7 @@ export function useOfflineGame(): UseOfflineGameResult {
     }
 
     return undefined;
-  }, [state]);
+  }, [state, trickResultAutoAdvanceMs]);
 
   return {
     view,
@@ -290,6 +322,7 @@ export function useOfflineGame(): UseOfflineGameResult {
     submitBid,
     playCard,
     chooseBlindAce,
+    advanceAfterTrick,
     advanceAfterRound,
   };
 }

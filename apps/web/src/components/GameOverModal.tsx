@@ -33,7 +33,7 @@ export function GameOverModal({
       <motion.div
         initial={{ opacity: 0, scale: 0.92, y: 18 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="w-full max-w-md rounded-2xl border border-amber-400/35 bg-[#0c201b] text-amber-50 shadow-2xl overflow-hidden"
+        className="parlor-panel w-full max-w-md rounded-2xl text-amber-50 overflow-hidden"
       >
         <div className="px-6 pt-6 pb-4 text-center bg-gradient-to-b from-amber-400/15 to-transparent border-b border-white/10">
           <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-400/20 border border-amber-300/40 flex items-center justify-center mb-3 shadow-lg">
@@ -42,7 +42,7 @@ export function GameOverModal({
           <p className="text-xs font-bold uppercase tracking-widest text-amber-300">
             Partita terminata
           </p>
-          <h2 className="text-2xl font-black text-white mt-1">
+          <h2 className="font-display text-2xl font-bold text-amber-50 mt-1">
             {isTie
               ? 'Vittoria ex-aequo!'
               : humanWon
