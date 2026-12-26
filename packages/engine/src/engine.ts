@@ -1,6 +1,7 @@
 import { createDeck, getCardPower, getSortPower, isAceOfDenari, ROUND_CARD_SEQUENCE, shuffleDeck } from './deck.js';
 import type {
   AceChoice,
+  BotDifficulty,
   Card,
   GameAction,
   GameConfig,
@@ -16,6 +17,7 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
   initialLives: 5,
   endMode: 'first_out',
   fixedCyclesCount: 2,
+  botDifficulty: 'medium',
 };
 
 const DEALER_SKIP_MESSAGE =
@@ -676,4 +678,42 @@ export function applyAction(
       throw new Error(`Azione sconosciuta: ${JSON.stringify(exhaustive)}`);
     }
   }
+}
+
+/**
+ * Pure helper to convert a player (e.g. a disconnected human) into a bot mid-game.
+ */
+export function replacePlayerWithBot(
+  state: GameState,
+  playerId: string,
+  botDifficulty: BotDifficulty,
+): GameState {
+  const exists = state.players.some((p) => p.id === playerId);
+  if (!exists) {
+    throw new Error(`Giocatore non trovato: ${playerId}`);
+  }
+  return {
+    ...state,
+    players: state.players.map((p) =>
+      p.id === playerId ? { ...p, isBot: true, botDifficulty } : p,
+    ),
+  };
+}
+
+/**
+ * Pure helper to restore human control when a player previously replaced by a bot reconnects.
+ */
+export function restoreBotToHuman(state: GameState, playerId: string): GameState {
+  const exists = state.players.some((p) => p.id === playerId);
+  if (!exists) {
+    throw new Error(`Giocatore non trovato: ${playerId}`);
+  }
+  return {
+    ...state,
+    players: state.players.map((p) => {
+      if (p.id !== playerId) return p;
+      const { botDifficulty: _removed, ...rest } = p;
+      return { ...rest, isBot: false };
+    }),
+  };
 }

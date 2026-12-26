@@ -443,6 +443,55 @@ export function chooseBotCard(
 }
 
 /**
+ * Returns the next legal GameAction suggested by the bot AI for any non-eliminated player
+ * (human or bot). Uses `difficulty` if explicitly given, otherwise falls back to the
+ * player's own `botDifficulty`, then `state.config.botDifficulty`, then `'medium'`.
+ */
+export function getSuggestedAction(
+  state: GameState,
+  playerId: string,
+  difficulty?: BotDifficulty,
+  rng: RngFn = Math.random,
+): GameAction | null {
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player || player.eliminated) {
+    return null;
+  }
+
+  const resolvedDifficulty: BotDifficulty =
+    difficulty ?? player.botDifficulty ?? state.config.botDifficulty ?? 'medium';
+  const view = getPlayerView(state, playerId);
+
+  if (view.phase === 'BIDDING' && view.turnPlayerId === playerId) {
+    return {
+      type: 'SUBMIT_BID',
+      playerId,
+      bid: chooseBotBid(view, resolvedDifficulty, rng),
+    };
+  }
+
+  if (view.phase === 'PLAYING_TRICK' && view.turnPlayerId === playerId) {
+    const decision = chooseBotCard(view, resolvedDifficulty, rng);
+    return {
+      type: 'PLAY_CARD',
+      playerId,
+      cardId: decision.cardId,
+      ...(decision.aceChoice ? { aceChoice: decision.aceChoice } : {}),
+    };
+  }
+
+  if (view.phase === 'BLIND_ACE_CHOICE' && view.blindAcePlayerId === playerId) {
+    return {
+      type: 'CHOOSE_BLIND_ACE',
+      playerId,
+      aceChoice: chooseBotBlindAce(view),
+    };
+  }
+
+  return null;
+}
+
+/**
  * Returns the next GameAction for the given bot if it is currently required to act, or `null`.
  */
 export function getBotAction(
@@ -455,34 +504,7 @@ export function getBotAction(
     return null;
   }
 
-  const difficulty: BotDifficulty = player.botDifficulty ?? 'medium';
-  const view = getPlayerView(state, botId);
-
-  if (view.phase === 'BIDDING' && view.turnPlayerId === botId) {
-    return {
-      type: 'SUBMIT_BID',
-      playerId: botId,
-      bid: chooseBotBid(view, difficulty, rng),
-    };
-  }
-
-  if (view.phase === 'PLAYING_TRICK' && view.turnPlayerId === botId) {
-    const decision = chooseBotCard(view, difficulty, rng);
-    return {
-      type: 'PLAY_CARD',
-      playerId: botId,
-      cardId: decision.cardId,
-      ...(decision.aceChoice ? { aceChoice: decision.aceChoice } : {}),
-    };
-  }
-
-  if (view.phase === 'BLIND_ACE_CHOICE' && view.blindAcePlayerId === botId) {
-    return {
-      type: 'CHOOSE_BLIND_ACE',
-      playerId: botId,
-      aceChoice: chooseBotBlindAce(view),
-    };
-  }
-
-  return null;
+  const difficulty: BotDifficulty =
+    player.botDifficulty ?? state.config.botDifficulty ?? 'medium';
+  return getSuggestedAction(state, botId, difficulty, rng);
 }

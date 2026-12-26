@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "scommessata-server",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-05-01",
+  "dev": {
+    "port": 8787
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ScommessataRoom",
+        "class_name": "ScommessataRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ScommessataRoom"]
+    }
+  ]
+}

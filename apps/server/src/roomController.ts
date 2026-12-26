@@ -1,0 +1,1308 @@
+import {
+  applyAction,
+  createInitialState,
+  DEFAULT_LOBBY_SETTINGS,
+  getBotAction,
+  getForbiddenBid,
+  getPlayerView,
+  getSuggestedAction,
+  isAceOfDenari,
+  normalizeRoomCode,
+  replacePlayerWithBot,
+  restoreBotToHuman,
+  type AceChoice,
+  type BotDifficulty,
+  type CardId,
+  type EndConditionMode,
+  type GameState,
+  type LobbySettings,
+  type PlayerSetup,
+  type RngFn,
+  type RoomErrorCode,
+  type RoomMember,
+  type RoomNotice,
+  type RoomSnapshot,
+  type TrickPauseMode,
+  type TurnTimerSeconds,
+} from '@scommessata/engine';
+
+export const MAX_PLAYERS = 8;
+export const MIN_PLAYERS = 2;
+export const ROUND_SUMMARY_TIMEOUT_MS = 15_000;
+export const BLIND_REVEAL_DELAY_MS = 1_450;
+export const DEALING_DELAY_NORMAL_MS = 650;
+export const DEALING_DELAY_BLIND_MS = 750;
+export const BOT_TURN_MIN_MS = 700;
+export const BOT_TURN_MAX_MS = 1_000;
+export const DISCONNECTED_GRACE_MS = 5_000;
+export const DISCONNECTED_AUTO_BOT_THRESHOLD = 2;
+
+const BOT_NAMES = [
+  'Marco',
+  'Giulia',
+  'Lorenzo',
+  'Chiara',
+  'Matteo',
+  'Sofia',
+  'Davide',
+  'Elena',
+];
+
+export type ScheduledTaskKind =
+  | 'dealing'
+  | 'bot_turn'
+  | 'turn_timeout'
+  | 'blind_reveal'
+  | 'trick_advance'
+  | 'round_summary_timeout';
+
+export interface ScheduledTask {
+  kind: ScheduledTaskKind;
+  dueAtMs: number;
+  durationMs: number;
+  actingPlayerId?: string;
+}
+
+export interface ActiveHumanTurn {
+  turnKey: string;
+  baseTurnDeadlineAt: number | null;
+  baseTurnTotalMs: number | null;
+}
+
+export interface InternalMember {
+  id: string;
+  name: string;
+  isBot: boolean;
+  botDifficulty?: BotDifficulty;
+  connected: boolean;
+  replacedByBot?: boolean;
+  sessionToken?: string;
+  consecutiveDisconnectedTimeouts?: number;
+}
+
+export interface RoomInternalState {
+  roomCode: string;
+  initialized: boolean;
+  status: 'LOBBY' | 'PLAYING';
+  hostId: string | null;
+  settings: LobbySettings;
+  members: InternalMember[];
+  gameState: GameState | null;
+  readyHumanIds: string[];
+  nextMemberSeq: number;
+  nextBotSeq: number;
+  nextNoticeSeq: number;
+  scheduledTask: ScheduledTask | null;
+  activeHumanTurn?: ActiveHumanTurn | null;
+}
+
+export interface ControllerResult {
+  broadcast: boolean;
+  notices: RoomNotice[];
+  error?: { code: RoomErrorCode; message: string };
+  joinedPlayerId?: string;
+  supersededPlayerId?: string;
+  shouldClearStorage?: boolean;
+}
+
+export interface RoomControllerOptions {
+  now?: () => number;
+  rng?: RngFn;
+}
+
+function sanitizeNickname(raw: string): string {
+  const cleaned = raw.trim().replace(/\s+/g, ' ').slice(0, 20);
+  return cleaned.length > 0 ? cleaned : 'Ospite';
+}
+
+function isValidDifficulty(val: unknown): val is BotDifficulty {
+  return val === 'easy' || val === 'medium' || val === 'hard';
+}
+
+function isValidEndMode(val: unknown): val is EndConditionMode {
+  return val === 'first_out' || val === 'fixed_cycles' || val === 'last_standing';
+}
+
+function isValidTurnTimer(val: unknown): val is TurnTimerSeconds {
+  return val === null || val === 20 || val === 30 || val === 45;
+}
+
+function isValidTrickPauseMode(val: unknown): val is TrickPauseMode {
+  return val === '3s' || val === '5s' || val === 'host';
+}
+
+function cloneSettings(s: LobbySettings): LobbySettings {
+  return { ...s };
+}
+
+function createEmptyRoomState(roomCode: string): RoomInternalState {
+  return {
+    roomCode: normalizeRoomCode(roomCode),
+    initialized: false,
+    status: 'LOBBY',
+    hostId: null,
+    settings: cloneSettings(DEFAULT_LOBBY_SETTINGS),
+    members: [],
+    gameState: null,
+    readyHumanIds: [],
+    nextMemberSeq: 1,
+    nextBotSeq: 1,
+    nextNoticeSeq: 1,
+    scheduledTask: null,
+    activeHumanTurn: null,
+  };
+}
+
+function emptyResult(): ControllerResult {
+  return { broadcast: false, notices: [] };
+}
+
+function errorResult(code: RoomErrorCode, message: string): ControllerResult {
+  return { broadcast: false, notices: [], error: { code, message } };
+}
+
+/**
+ * Framework-agnostic authoritative multiplayer room controller.
+ * Keeps `GameState` and `sessionToken`s private on the server and projects
+ * per-player snapshots via `getPlayerView`.
+ */
+export class RoomController {
+  private state: RoomInternalState;
+  private readonly now: () => number;
+  private readonly rng: RngFn;
+
+  constructor(
+    roomCode: string,
+    savedState?: RoomInternalState | null,
+    options: RoomControllerOptions = {},
+  ) {
+    this.now = options.now ?? (() => Date.now());
+    this.rng = options.rng ?? Math.random;
+    this.state = savedState
+      ? {
+          ...savedState,
+          roomCode: normalizeRoomCode(savedState.roomCode || roomCode),
+          settings: { ...DEFAULT_LOBBY_SETTINGS, ...savedState.settings },
+          members: savedState.members.map((m) => ({ ...m })),
+          readyHumanIds: [...(savedState.readyHumanIds ?? [])],
+          scheduledTask: savedState.scheduledTask
+            ? {
+                ...savedState.scheduledTask,
+                durationMs: savedState.scheduledTask.durationMs ?? 0,
+              }
+            : null,
+          activeHumanTurn: savedState.activeHumanTurn
+            ? { ...savedState.activeHumanTurn }
+            : null,
+        }
+      : createEmptyRoomState(roomCode);
+  }
+
+  public getState(): RoomInternalState {
+    return this.state;
+  }
+
+  public ensureRoomCode(roomCode: string): void {
+    const normalized = normalizeRoomCode(roomCode);
+    if (!this.state.roomCode && normalized) {
+      this.state.roomCode = normalized;
+    }
+  }
+
+  public isInitialized(): boolean {
+    return this.state.initialized;
+  }
+
+  public getNextAlarmMs(): number | null {
+    return this.state.scheduledTask?.dueAtMs ?? null;
+  }
+
+  public getHostId(): string | null {
+    return this.state.hostId;
+  }
+
+  private createNotice(message: string, kind: RoomNotice['kind']): RoomNotice {
+    const id = `n_${this.state.nextNoticeSeq}`;
+    this.state.nextNoticeSeq += 1;
+    return {
+      id,
+      message,
+      kind,
+      createdAt: this.now(),
+    };
+  }
+
+  private randomBotDelayMs(): number {
+    return Math.round(BOT_TURN_MIN_MS + this.rng() * (BOT_TURN_MAX_MS - BOT_TURN_MIN_MS));
+  }
+
+  private pickBotName(): string {
+    const used = new Set(this.state.members.map((m) => m.name.toLowerCase()));
+    for (const candidate of BOT_NAMES) {
+      if (!used.has(candidate.toLowerCase())) return candidate;
+    }
+    let idx = this.state.nextBotSeq;
+    while (used.has(`bot ${idx}`)) {
+      idx += 1;
+    }
+    return `Bot ${idx}`;
+  }
+
+  private findMember(playerId: string): InternalMember | undefined {
+    return this.state.members.find((m) => m.id === playerId);
+  }
+
+  private getCurrentActingPlayerId(): string | null {
+    const game = this.state.gameState;
+    if (!game) return null;
+    if (game.phase === 'BLIND_ACE_CHOICE') return game.blindAcePlayerId;
+    if (game.phase === 'BIDDING' || game.phase === 'PLAYING_TRICK') return game.turnPlayerId;
+    return null;
+  }
+
+  private getCurrentTurnKey(actingPlayerId: string): string | null {
+    const game = this.state.gameState;
+    if (!game) return null;
+    return `${game.roundNumber}:${game.phase}:${game.trickNumber}:${actingPlayerId}`;
+  }
+
+  private getRequiredReadyHumanIds(): string[] {
+    return this.state.members
+      .filter((m) => !m.isBot && m.connected)
+      .map((m) => m.id);
+  }
+
+  private hasAnyHumanMember(): boolean {
+    return this.state.members.some((m) => !m.isBot || Boolean(m.sessionToken));
+  }
+
+  private transferHostIfNeeded(notices: RoomNotice[], leavingHostName?: string): void {
+    const currentHost = this.state.hostId ? this.findMember(this.state.hostId) : undefined;
+    if (currentHost && !currentHost.isBot && currentHost.connected) {
+      return;
+    }
+
+    const nextHost = this.state.members.find((m) => !m.isBot && m.connected);
+    if (nextHost) {
+      this.state.hostId = nextHost.id;
+      const prefix = leavingHostName ? `${leavingHostName} ha lasciato il ruolo. ` : '';
+      notices.push(
+        this.createNotice(`${prefix}${nextHost.name} è ora l'Host della stanza.`, 'info'),
+      );
+    } else if (this.state.status === 'LOBBY') {
+      const anyHuman = this.state.members.find((m) => !m.isBot);
+      this.state.hostId = anyHuman ? anyHuman.id : null;
+    }
+  }
+
+  private getTrickAdvanceDelayMs(): number | null {
+    if (this.state.settings.trickPauseMode === '3s') return 3_000;
+    if (this.state.settings.trickPauseMode === '5s') return 5_000;
+    return null;
+  }
+
+  /**
+   * Computes all active future deadlines for the current state and schedules the
+   * minimum timestamp as the next Durable Object alarm.
+   */
+  private scheduleNextTask(): void {
+    const game = this.state.gameState;
+    if (this.state.status !== 'PLAYING' || !game || !this.hasAnyHumanMember()) {
+      this.state.scheduledTask = null;
+      this.state.activeHumanTurn = null;
+      return;
+    }
+
+    const nowMs = this.now();
+    const candidates: ScheduledTask[] = [];
+    let preservedHumanTurn: ActiveHumanTurn | null = null;
+
+    if (game.phase === 'DEALING') {
+      const delayMs = game.isBlindRound ? DEALING_DELAY_BLIND_MS : DEALING_DELAY_NORMAL_MS;
+      candidates.push({ kind: 'dealing', dueAtMs: nowMs + delayMs, durationMs: delayMs });
+    } else if (game.phase === 'BLIND_REVEAL') {
+      candidates.push({
+        kind: 'blind_reveal',
+        dueAtMs: nowMs + BLIND_REVEAL_DELAY_MS,
+        durationMs: BLIND_REVEAL_DELAY_MS,
+      });
+    } else if (game.phase === 'TRICK_RESULT') {
+      const delayMs = this.getTrickAdvanceDelayMs();
+      if (delayMs !== null) {
+        candidates.push({
+          kind: 'trick_advance',
+          dueAtMs: nowMs + delayMs,
+          durationMs: delayMs,
+        });
+      }
+    } else if (game.phase === 'ROUND_SUMMARY') {
+      candidates.push({
+        kind: 'round_summary_timeout',
+        dueAtMs: nowMs + ROUND_SUMMARY_TIMEOUT_MS,
+        durationMs: ROUND_SUMMARY_TIMEOUT_MS,
+      });
+    } else if (
+      game.phase === 'BIDDING' ||
+      game.phase === 'PLAYING_TRICK' ||
+      game.phase === 'BLIND_ACE_CHOICE'
+    ) {
+      const actingPlayerId = this.getCurrentActingPlayerId();
+      const actingPlayer = actingPlayerId
+        ? game.players.find((p) => p.id === actingPlayerId)
+        : undefined;
+
+      if (actingPlayer && !actingPlayer.eliminated) {
+        if (actingPlayer.isBot) {
+          const delayMs = this.randomBotDelayMs();
+          candidates.push({
+            kind: 'bot_turn',
+            dueAtMs: nowMs + delayMs,
+            durationMs: delayMs,
+            actingPlayerId: actingPlayer.id,
+          });
+        } else {
+          const member = this.findMember(actingPlayer.id);
+          const configuredMs =
+            this.state.settings.turnTimerSeconds !== null
+              ? this.state.settings.turnTimerSeconds * 1_000
+              : null;
+          const turnKey = this.getCurrentTurnKey(actingPlayer.id);
+
+          if (turnKey && this.state.activeHumanTurn?.turnKey === turnKey) {
+            preservedHumanTurn = this.state.activeHumanTurn;
+          } else if (turnKey) {
+            preservedHumanTurn = {
+              turnKey,
+              baseTurnDeadlineAt: configuredMs !== null ? nowMs + configuredMs : null,
+              baseTurnTotalMs: configuredMs,
+            };
+          }
+
+          const baseDeadlineAt = preservedHumanTurn?.baseTurnDeadlineAt ?? null;
+          const baseTotalMs = preservedHumanTurn?.baseTurnTotalMs ?? configuredMs;
+
+          if (member && !member.connected) {
+            // Fast grace timer for a disconnected player without losing baseTurnDeadlineAt
+            const graceDeadlineAt = nowMs + DISCONNECTED_GRACE_MS;
+            const dueAtMs =
+              baseDeadlineAt !== null
+                ? Math.min(baseDeadlineAt, graceDeadlineAt)
+                : graceDeadlineAt;
+            const isCappedByGrace = baseDeadlineAt === null || graceDeadlineAt < baseDeadlineAt;
+            const durationMs = isCappedByGrace
+              ? DISCONNECTED_GRACE_MS
+              : (baseTotalMs ?? DISCONNECTED_GRACE_MS);
+            candidates.push({
+              kind: 'turn_timeout',
+              dueAtMs,
+              durationMs,
+              actingPlayerId: actingPlayer.id,
+            });
+          } else if (baseDeadlineAt !== null) {
+            candidates.push({
+              kind: 'turn_timeout',
+              dueAtMs: baseDeadlineAt,
+              durationMs: baseTotalMs ?? configuredMs ?? 0,
+              actingPlayerId: actingPlayer.id,
+            });
+          }
+        }
+      }
+    }
+
+    this.state.activeHumanTurn = preservedHumanTurn;
+
+    if (candidates.length === 0) {
+      this.state.scheduledTask = null;
+      return;
+    }
+
+    // Pick strictly the earliest due deadline
+    candidates.sort((a, b) => a.dueAtMs - b.dueAtMs);
+    this.state.scheduledTask = candidates[0];
+  }
+
+  private tryAdvanceRoundIfReady(notices: RoomNotice[]): boolean {
+    const game = this.state.gameState;
+    if (!game || game.phase !== 'ROUND_SUMMARY') return false;
+
+    const required = this.getRequiredReadyHumanIds();
+    if (required.length === 0) return false;
+    const allReady = required.every((id) => this.state.readyHumanIds.includes(id));
+    if (!allReady) return false;
+
+    this.state.readyHumanIds = [];
+    this.state.gameState = applyAction(game, { type: 'ADVANCE_AFTER_ROUND' }, this.rng);
+    this.scheduleNextTask();
+    if (this.state.gameState.phase === 'GAME_OVER') {
+      notices.push(this.createNotice('Partita terminata!', 'info'));
+    }
+    return true;
+  }
+
+  /**
+   * Reconciles member connectivity flags against the currently open WebSockets (e.g. after hibernation).
+   */
+  public reconcileConnectedPlayers(connectedPlayerIds: Set<string>): boolean {
+    let changed = false;
+    for (const member of this.state.members) {
+      if (member.isBot) continue;
+      const isConnected = connectedPlayerIds.has(member.id);
+      if (member.connected !== isConnected) {
+        member.connected = isConnected;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  public handleJoin(params: {
+    sessionToken: string;
+    nickname: string;
+    intent?: 'create' | 'join';
+  }): ControllerResult {
+    const token = params.sessionToken.trim();
+    if (token.length < 4 || token.length > 128) {
+      return errorResult('INVALID_MESSAGE', 'Token di sessione non valido.');
+    }
+
+    const nickname = sanitizeNickname(params.nickname);
+    const notices: RoomNotice[] = [];
+
+    // Existing player reconnecting with their sessionToken
+    const existing = this.state.members.find((m) => m.sessionToken === token);
+    if (existing) {
+      const wasDisconnected = !existing.connected;
+      const wasReplacedByBot = Boolean(existing.replacedByBot);
+      existing.connected = true;
+      existing.consecutiveDisconnectedTimeouts = 0;
+
+      if (this.state.status === 'LOBBY') {
+        existing.name = nickname;
+      }
+
+      if (wasReplacedByBot && this.state.gameState) {
+        existing.isBot = false;
+        existing.replacedByBot = false;
+        delete existing.botDifficulty;
+        this.state.gameState = restoreBotToHuman(this.state.gameState, existing.id);
+        notices.push(
+          this.createNotice(`${existing.name} si è riconnesso e ha ripreso il suo posto.`, 'info'),
+        );
+      } else if (wasDisconnected && this.state.status === 'PLAYING') {
+        notices.push(this.createNotice(`${existing.name} è tornato al tavolo.`, 'info'));
+      }
+
+      // If it is currently this reconnecting player's turn, restore exact baseTurnDeadlineAt
+      // (and immediately trigger auto-move if the original deadline has already elapsed)
+      if (this.state.status === 'PLAYING' && this.getCurrentActingPlayerId() === existing.id) {
+        this.scheduleNextTask();
+        const task = this.state.scheduledTask;
+        if (
+          task &&
+          task.kind === 'turn_timeout' &&
+          task.actingPlayerId === existing.id &&
+          task.dueAtMs <= this.now()
+        ) {
+          const timeoutRes = this.handleAlarm();
+          notices.push(...timeoutRes.notices);
+        }
+      }
+
+      if (
+        !this.state.hostId ||
+        (this.state.status === 'LOBBY' && !this.findMember(this.state.hostId)?.connected)
+      ) {
+        this.state.hostId = existing.id;
+      }
+
+      return {
+        broadcast: true,
+        notices,
+        joinedPlayerId: existing.id,
+        supersededPlayerId: existing.id,
+      };
+    }
+
+    // New player joining a room that has not been created yet
+    if (!this.state.initialized) {
+      if (params.intent === 'join') {
+        return errorResult(
+          'ROOM_NOT_FOUND',
+          `Stanza "${this.state.roomCode}" non trovata. Verifica il codice o crea una nuova lobby.`,
+        );
+      }
+      this.state.initialized = true;
+      this.state.status = 'LOBBY';
+      this.state.settings = cloneSettings(DEFAULT_LOBBY_SETTINGS);
+    }
+
+    if (this.state.status !== 'LOBBY') {
+      return errorResult(
+        'GAME_ALREADY_STARTED',
+        'La partita in questa stanza è già iniziata.',
+      );
+    }
+
+    if (this.state.members.length >= MAX_PLAYERS) {
+      return errorResult('ROOM_FULL', `La stanza è piena (massimo ${MAX_PLAYERS} giocatori).`);
+    }
+
+    const playerId = `p_${this.state.nextMemberSeq}`;
+    this.state.nextMemberSeq += 1;
+
+    this.state.members.push({
+      id: playerId,
+      name: nickname,
+      isBot: false,
+      connected: true,
+      sessionToken: token,
+      consecutiveDisconnectedTimeouts: 0,
+    });
+
+    const currentHost = this.state.hostId ? this.findMember(this.state.hostId) : undefined;
+    if (!currentHost || currentHost.isBot || !currentHost.connected) {
+      this.state.hostId = playerId;
+    }
+
+    notices.push(this.createNotice(`${nickname} è entrato nella stanza.`, 'info'));
+    return {
+      broadcast: true,
+      notices,
+      joinedPlayerId: playerId,
+    };
+  }
+
+  public handleDisconnect(playerId: string): ControllerResult {
+    const member = this.findMember(playerId);
+    if (!member || member.isBot || !member.connected) {
+      return emptyResult();
+    }
+
+    member.connected = false;
+    const notices: RoomNotice[] = [];
+    const wasHost = this.state.hostId === playerId;
+
+    if (wasHost) {
+      this.transferHostIfNeeded(notices, member.name);
+    }
+
+    if (this.state.status === 'PLAYING' && this.state.gameState) {
+      notices.push(this.createNotice(`${member.name} si è disconnesso.`, 'warning'));
+      if (this.state.gameState.phase === 'ROUND_SUMMARY') {
+        this.tryAdvanceRoundIfReady(notices);
+      } else if (this.getCurrentActingPlayerId() === playerId) {
+        // Immediately arm the fast grace timer for the disconnected player
+        this.scheduleNextTask();
+      }
+    }
+
+    return { broadcast: true, notices };
+  }
+
+  public handleLeave(playerId: string): ControllerResult {
+    const member = this.findMember(playerId);
+    if (!member || member.isBot) {
+      return emptyResult();
+    }
+
+    if (this.state.status === 'LOBBY') {
+      const wasHost = this.state.hostId === playerId;
+      this.state.members = this.state.members.filter((m) => m.id !== playerId);
+      const notices: RoomNotice[] = [
+        this.createNotice(`${member.name} ha lasciato la lobby.`, 'info'),
+      ];
+
+      const remainingHumans = this.state.members.filter((m) => !m.isBot);
+      if (remainingHumans.length === 0) {
+        this.state = createEmptyRoomState(this.state.roomCode);
+        return {
+          broadcast: false,
+          notices: [],
+          shouldClearStorage: true,
+        };
+      }
+
+      if (wasHost) {
+        this.transferHostIfNeeded(notices);
+      }
+
+      return { broadcast: true, notices };
+    }
+
+    // Voluntary leave during active game: immediately convert to a bot so seat never stays disconnected
+    const wasHost = this.state.hostId === playerId;
+    const difficulty = this.state.settings.botDifficulty;
+    member.isBot = true;
+    member.connected = true;
+    member.replacedByBot = true;
+    member.botDifficulty = difficulty;
+    member.consecutiveDisconnectedTimeouts = 0;
+    delete member.sessionToken;
+
+    this.state.readyHumanIds = this.state.readyHumanIds.filter((id) => id !== playerId);
+    if (this.state.gameState) {
+      this.state.gameState = replacePlayerWithBot(this.state.gameState, playerId, difficulty);
+    }
+
+    const notices: RoomNotice[] = [
+      this.createNotice(
+        `${member.name} ha lasciato la partita ed è stato sostituito da un bot.`,
+        'warning',
+      ),
+    ];
+
+    if (!this.hasAnyHumanMember()) {
+      this.state = createEmptyRoomState(this.state.roomCode);
+      return {
+        broadcast: false,
+        notices: [],
+        shouldClearStorage: true,
+      };
+    }
+
+    if (wasHost) {
+      this.transferHostIfNeeded(notices, member.name);
+    }
+
+    if (this.state.gameState?.phase === 'ROUND_SUMMARY') {
+      this.tryAdvanceRoundIfReady(notices);
+    } else if (this.getCurrentActingPlayerId() === playerId) {
+      this.scheduleNextTask();
+    }
+
+    return { broadcast: true, notices };
+  }
+
+  public handleUpdateSettings(
+    senderId: string,
+    partial: Partial<LobbySettings>,
+  ): ControllerResult {
+    if (this.state.status !== 'LOBBY') {
+      return errorResult(
+        'INVALID_STATE',
+        'Le impostazioni possono essere modificate solo in lobby.',
+      );
+    }
+    if (this.state.hostId !== senderId) {
+      return errorResult('NOT_HOST', "Solo l'host può modificare le impostazioni della stanza.");
+    }
+
+    const next = cloneSettings(this.state.settings);
+
+    if (partial.initialLives !== undefined) {
+      if (
+        typeof partial.initialLives !== 'number' ||
+        !Number.isInteger(partial.initialLives) ||
+        partial.initialLives < 1 ||
+        partial.initialLives > 15
+      ) {
+        return errorResult('INVALID_ACTION', 'Le vite iniziali devono essere tra 1 e 15.');
+      }
+      next.initialLives = partial.initialLives;
+    }
+
+    if (partial.endMode !== undefined) {
+      if (!isValidEndMode(partial.endMode)) {
+        return errorResult('INVALID_ACTION', 'Modalità di fine partita non valida.');
+      }
+      next.endMode = partial.endMode;
+    }
+
+    if (partial.fixedCyclesCount !== undefined) {
+      if (
+        typeof partial.fixedCyclesCount !== 'number' ||
+        !Number.isInteger(partial.fixedCyclesCount) ||
+        partial.fixedCyclesCount < 1 ||
+        partial.fixedCyclesCount > 5
+      ) {
+        return errorResult('INVALID_ACTION', 'Il numero di giri fissi deve essere tra 1 e 5.');
+      }
+      next.fixedCyclesCount = partial.fixedCyclesCount;
+    }
+
+    if (partial.botDifficulty !== undefined) {
+      if (!isValidDifficulty(partial.botDifficulty)) {
+        return errorResult('INVALID_ACTION', 'Difficoltà bot non valida.');
+      }
+      next.botDifficulty = partial.botDifficulty;
+    }
+
+    if (partial.turnTimerSeconds !== undefined) {
+      if (!isValidTurnTimer(partial.turnTimerSeconds)) {
+        return errorResult('INVALID_ACTION', 'Timer turno non valido.');
+      }
+      next.turnTimerSeconds = partial.turnTimerSeconds;
+    }
+
+    if (partial.trickPauseMode !== undefined) {
+      if (!isValidTrickPauseMode(partial.trickPauseMode)) {
+        return errorResult('INVALID_ACTION', 'Pausa fine presa non valida.');
+      }
+      next.trickPauseMode = partial.trickPauseMode;
+    }
+
+    this.state.settings = next;
+    return { broadcast: true, notices: [] };
+  }
+
+  public handleAddBot(senderId: string): ControllerResult {
+    if (this.state.status !== 'LOBBY') {
+      return errorResult('INVALID_STATE', 'Puoi aggiungere bot solo nella sala d’attesa.');
+    }
+    if (this.state.hostId !== senderId) {
+      return errorResult('NOT_HOST', "Solo l'host può aggiungere bot.");
+    }
+    if (this.state.members.length >= MAX_PLAYERS) {
+      return errorResult('ROOM_FULL', `Limite massimo di ${MAX_PLAYERS} giocatori raggiunto.`);
+    }
+
+    const botId = `bot_${this.state.nextBotSeq}`;
+    this.state.nextBotSeq += 1;
+    const name = this.pickBotName();
+
+    this.state.members.push({
+      id: botId,
+      name,
+      isBot: true,
+      botDifficulty: this.state.settings.botDifficulty,
+      connected: true,
+    });
+
+    return { broadcast: true, notices: [] };
+  }
+
+  public handleSetBotDifficulty(
+    senderId: string,
+    botId: string,
+    difficulty: BotDifficulty,
+  ): ControllerResult {
+    if (this.state.status !== 'LOBBY') {
+      return errorResult(
+        'INVALID_STATE',
+        'Puoi modificare la difficoltà dei bot solo nella sala d’attesa.',
+      );
+    }
+    if (this.state.hostId !== senderId) {
+      return errorResult('NOT_HOST', "Solo l'host può cambiare la difficoltà di un bot.");
+    }
+    if (!isValidDifficulty(difficulty)) {
+      return errorResult('INVALID_ACTION', 'Difficoltà bot non valida.');
+    }
+
+    const target = this.findMember(botId);
+    if (!target || !target.isBot) {
+      return errorResult('INVALID_ACTION', 'Bot non trovato nella lobby.');
+    }
+
+    target.botDifficulty = difficulty;
+    return { broadcast: true, notices: [] };
+  }
+
+  public handleRemoveBot(senderId: string, botId: string): ControllerResult {
+    if (this.state.status !== 'LOBBY') {
+      return errorResult('INVALID_STATE', 'Puoi rimuovere bot solo nella sala d’attesa.');
+    }
+    if (this.state.hostId !== senderId) {
+      return errorResult('NOT_HOST', "Solo l'host può rimuovere bot.");
+    }
+
+    const target = this.findMember(botId);
+    if (!target || !target.isBot) {
+      return errorResult('INVALID_ACTION', 'Bot non trovato nella lobby.');
+    }
+
+    this.state.members = this.state.members.filter((m) => m.id !== botId);
+    return { broadcast: true, notices: [] };
+  }
+
+  public handleRemoveDisconnected(senderId: string, targetPlayerId: string): ControllerResult {
+    if (this.state.status !== 'LOBBY') {
+      return errorResult('INVALID_STATE', 'Operazione disponibile solo nella sala d’attesa.');
+    }
+    if (this.state.hostId !== senderId) {
+      return errorResult('NOT_HOST', "Solo l'host può rimuovere un giocatore disconnesso.");
+    }
+    if (targetPlayerId === senderId) {
+      return errorResult('INVALID_ACTION', 'Non puoi rimuovere te stesso.');
+    }
+
+    const target = this.findMember(targetPlayerId);
+    if (!target || target.isBot || target.connected) {
+      return errorResult('INVALID_ACTION', 'Puoi rimuovere solo un giocatore umano disconnesso.');
+    }
+
+    this.state.members = this.state.members.filter((m) => m.id !== targetPlayerId);
+    return {
+      broadcast: true,
+      notices: [this.createNotice(`${target.name} rimosso dalla lobby.`, 'info')],
+    };
+  }
+
+  public handleStartGame(senderId: string): ControllerResult {
+    if (this.state.status !== 'LOBBY') {
+      return errorResult('INVALID_STATE', 'La partita è già in corso.');
+    }
+    if (this.state.hostId !== senderId) {
+      return errorResult('NOT_HOST', "Solo l'host può avviare la partita.");
+    }
+    if (this.state.members.length < MIN_PLAYERS) {
+      return errorResult(
+        'INVALID_ACTION',
+        `Servono almeno ${MIN_PLAYERS} giocatori (o bot) per iniziare.`,
+      );
+    }
+    if (this.state.members.length > MAX_PLAYERS) {
+      return errorResult('INVALID_ACTION', `Massimo ${MAX_PLAYERS} giocatori consentiti.`);
+    }
+
+    const setups: PlayerSetup[] = this.state.members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      isBot: m.isBot,
+      ...(m.isBot ? { botDifficulty: m.botDifficulty ?? this.state.settings.botDifficulty } : {}),
+    }));
+
+    const initial = createInitialState(setups, {
+      initialLives: this.state.settings.initialLives,
+      endMode: this.state.settings.endMode,
+      fixedCyclesCount: this.state.settings.fixedCyclesCount,
+      botDifficulty: this.state.settings.botDifficulty,
+    });
+
+    for (const member of this.state.members) {
+      member.consecutiveDisconnectedTimeouts = 0;
+    }
+
+    this.state.status = 'PLAYING';
+    this.state.readyHumanIds = [];
+    this.state.activeHumanTurn = null;
+    this.state.gameState = applyAction(initial, { type: 'START_GAME' }, this.rng);
+    this.scheduleNextTask();
+
+    return {
+      broadcast: true,
+      notices: [this.createNotice('Partita avviata! Buona fortuna a tutti.', 'info')],
+    };
+  }
+
+  public handleSubmitBid(senderId: string, bid: number): ControllerResult {
+    const game = this.state.gameState;
+    if (this.state.status !== 'PLAYING' || !game) {
+      return errorResult('INVALID_STATE', 'Nessuna partita attiva.');
+    }
+    if (game.phase !== 'BIDDING') {
+      return errorResult('INVALID_STATE', 'Non è la fase di scommessa.');
+    }
+    if (game.turnPlayerId !== senderId) {
+      return errorResult('INVALID_ACTION', 'Non è il tuo turno per scommettere.');
+    }
+    if (typeof bid !== 'number' || !Number.isInteger(bid) || bid < 0 || bid > game.cardsInRound) {
+      return errorResult(
+        'INVALID_ACTION',
+        `Scommessa non valida: inserisci un numero tra 0 e ${game.cardsInRound}.`,
+      );
+    }
+
+    const forbidden = getForbiddenBid(game, senderId);
+    if (forbidden !== null && bid === forbidden) {
+      return errorResult('INVALID_ACTION', `Vincolo mazziere: non puoi dichiarare ${forbidden}.`);
+    }
+
+    try {
+      this.state.gameState = applyAction(
+        game,
+        { type: 'SUBMIT_BID', playerId: senderId, bid },
+        this.rng,
+      );
+      const member = this.findMember(senderId);
+      if (member) member.consecutiveDisconnectedTimeouts = 0;
+      this.scheduleNextTask();
+      return { broadcast: true, notices: [] };
+    } catch (err) {
+      return errorResult(
+        'INVALID_ACTION',
+        err instanceof Error ? err.message : 'Scommessa non valida.',
+      );
+    }
+  }
+
+  public handlePlayCard(
+    senderId: string,
+    cardId: CardId,
+    aceChoice?: AceChoice,
+  ): ControllerResult {
+    const game = this.state.gameState;
+    if (this.state.status !== 'PLAYING' || !game) {
+      return errorResult('INVALID_STATE', 'Nessuna partita attiva.');
+    }
+    if (game.phase !== 'PLAYING_TRICK') {
+      return errorResult('INVALID_STATE', 'Non puoi giocare una carta in questa fase.');
+    }
+    if (game.turnPlayerId !== senderId) {
+      return errorResult('INVALID_ACTION', 'Non è il tuo turno per giocare una carta.');
+    }
+
+    const player = game.players.find((p) => p.id === senderId);
+    if (!player || player.eliminated) {
+      return errorResult('INVALID_ACTION', 'Giocatore non attivo.');
+    }
+
+    const card = player.hand.find((c) => c.id === cardId);
+    if (!card) {
+      return errorResult('INVALID_ACTION', 'La carta selezionata non è nella tua mano.');
+    }
+
+    if (isAceOfDenari(card)) {
+      if (aceChoice !== 'HIGH' && aceChoice !== 'LOW') {
+        return errorResult(
+          'INVALID_ACTION',
+          "Devi scegliere HIGH o LOW per giocare l'Asso di Denari.",
+        );
+      }
+    } else if (aceChoice !== undefined) {
+      return errorResult(
+        'INVALID_ACTION',
+        "La scelta HIGH/LOW è consentita solo sull'Asso di Denari.",
+      );
+    }
+
+    try {
+      this.state.gameState = applyAction(
+        game,
+        {
+          type: 'PLAY_CARD',
+          playerId: senderId,
+          cardId,
+          ...(isAceOfDenari(card) ? { aceChoice } : {}),
+        },
+        this.rng,
+      );
+      const member = this.findMember(senderId);
+      if (member) member.consecutiveDisconnectedTimeouts = 0;
+      this.scheduleNextTask();
+      return { broadcast: true, notices: [] };
+    } catch (err) {
+      return errorResult(
+        'INVALID_ACTION',
+        err instanceof Error ? err.message : 'Giocata non valida.',
+      );
+    }
+  }
+
+  public handleChooseBlindAce(senderId: string, aceChoice: AceChoice): ControllerResult {
+    const game = this.state.gameState;
+    if (this.state.status !== 'PLAYING' || !game) {
+      return errorResult('INVALID_STATE', 'Nessuna partita attiva.');
+    }
+    if (game.phase !== 'BLIND_ACE_CHOICE') {
+      return errorResult('INVALID_STATE', 'Non è richiesta la scelta dell’Asso di Denari.');
+    }
+    if (game.blindAcePlayerId !== senderId) {
+      return errorResult('INVALID_ACTION', 'Non hai l’Asso di Denari in questa manche.');
+    }
+    if (aceChoice !== 'HIGH' && aceChoice !== 'LOW') {
+      return errorResult('INVALID_ACTION', 'Scelta non valida: indica HIGH o LOW.');
+    }
+
+    try {
+      this.state.gameState = applyAction(
+        game,
+        { type: 'CHOOSE_BLIND_ACE', playerId: senderId, aceChoice },
+        this.rng,
+      );
+      const member = this.findMember(senderId);
+      if (member) member.consecutiveDisconnectedTimeouts = 0;
+      this.scheduleNextTask();
+      return { broadcast: true, notices: [] };
+    } catch (err) {
+      return errorResult('INVALID_ACTION', err instanceof Error ? err.message : 'Scelta non valida.');
+    }
+  }
+
+  public handleAdvanceAfterTrick(senderId: string): ControllerResult {
+    const game = this.state.gameState;
+    if (this.state.status !== 'PLAYING' || !game || game.phase !== 'TRICK_RESULT') {
+      return errorResult('INVALID_STATE', 'Non è il momento di avanzare dopo la presa.');
+    }
+    if (this.state.settings.trickPauseMode !== 'host') {
+      return errorResult('INVALID_ACTION', 'La pausa fine presa avanza automaticamente.');
+    }
+    if (this.state.hostId !== senderId) {
+      return errorResult('NOT_HOST', "Solo l'host può confermare il passaggio alla prossima presa.");
+    }
+
+    this.state.gameState = applyAction(game, { type: 'ADVANCE_AFTER_TRICK' }, this.rng);
+    this.scheduleNextTask();
+    return { broadcast: true, notices: [] };
+  }
+
+  /**
+   * Idempotent: if the room already advanced past `ROUND_SUMMARY` (e.g. countdown race),
+   * silently ignores the stale click instead of emitting a red error.
+   */
+  public handleReadyNextRound(senderId: string): ControllerResult {
+    const game = this.state.gameState;
+    if (this.state.status !== 'PLAYING' || !game || game.phase !== 'ROUND_SUMMARY') {
+      return emptyResult();
+    }
+
+    const member = this.findMember(senderId);
+    if (!member || member.isBot) {
+      return emptyResult();
+    }
+
+    if (!this.state.readyHumanIds.includes(senderId)) {
+      this.state.readyHumanIds.push(senderId);
+    }
+
+    const notices: RoomNotice[] = [];
+    this.tryAdvanceRoundIfReady(notices);
+    return { broadcast: true, notices };
+  }
+
+  public handleReplaceDisconnectedWithBot(
+    senderId: string,
+    targetPlayerId: string,
+  ): ControllerResult {
+    if (this.state.status !== 'PLAYING' || !this.state.gameState) {
+      return errorResult('INVALID_STATE', 'Operazione disponibile solo a partita in corso.');
+    }
+    if (this.state.hostId !== senderId) {
+      return errorResult('NOT_HOST', "Solo l'host può sostituire un giocatore con un bot.");
+    }
+
+    const target = this.findMember(targetPlayerId);
+    if (!target || target.isBot) {
+      return errorResult('INVALID_ACTION', 'Il giocatore indicato è già un bot o non esiste.');
+    }
+    if (target.connected) {
+      return errorResult(
+        'INVALID_ACTION',
+        'Puoi sostituire con un bot solo un giocatore disconnesso.',
+      );
+    }
+
+    const difficulty = this.state.settings.botDifficulty;
+    target.isBot = true;
+    target.connected = true;
+    target.replacedByBot = true;
+    target.botDifficulty = difficulty;
+    target.consecutiveDisconnectedTimeouts = 0;
+    this.state.readyHumanIds = this.state.readyHumanIds.filter((id) => id !== targetPlayerId);
+    this.state.gameState = replacePlayerWithBot(this.state.gameState, targetPlayerId, difficulty);
+
+    const notices: RoomNotice[] = [
+      this.createNotice(`${target.name} è stato sostituito da un bot.`, 'warning'),
+    ];
+
+    const game = this.state.gameState;
+    if (game.phase === 'ROUND_SUMMARY') {
+      this.tryAdvanceRoundIfReady(notices);
+    } else if (this.getCurrentActingPlayerId() === targetPlayerId) {
+      this.scheduleNextTask();
+    }
+
+    return { broadcast: true, notices };
+  }
+
+  public handleReturnToLobby(senderId: string): ControllerResult {
+    const game = this.state.gameState;
+    if (this.state.status !== 'PLAYING' || !game || game.phase !== 'GAME_OVER') {
+      return errorResult('INVALID_STATE', 'Puoi tornare in lobby solo a fine partita.');
+    }
+    if (this.state.hostId !== senderId) {
+      return errorResult('NOT_HOST', "Solo l'host può riportare il tavolo in lobby.");
+    }
+
+    // Remove substitute bots created from disconnected/left humans; keep original bots & humans
+    this.state.members = this.state.members
+      .filter((m) => !m.replacedByBot)
+      .map((m) => ({ ...m, consecutiveDisconnectedTimeouts: 0 }));
+
+    this.state.status = 'LOBBY';
+    this.state.gameState = null;
+    this.state.readyHumanIds = [];
+    this.state.scheduledTask = null;
+    this.state.activeHumanTurn = null;
+
+    const notices: RoomNotice[] = [
+      this.createNotice('Tutti tornati in lobby per una nuova partita!', 'info'),
+    ];
+    this.transferHostIfNeeded(notices);
+
+    return { broadcast: true, notices };
+  }
+
+  /**
+   * Executes the currently due scheduled server task (dealing, bot move, turn timeout,
+   * blind reveal, trick auto-advance, or round summary safety timer) and immediately
+   * arms the next task in the chain.
+   */
+  public handleAlarm(options: { allowEarlyMs?: number } = {}): ControllerResult {
+    const task = this.state.scheduledTask;
+    const game = this.state.gameState;
+    if (!task || this.state.status !== 'PLAYING' || !game) {
+      this.state.scheduledTask = null;
+      return emptyResult();
+    }
+
+    const tolerance = options.allowEarlyMs ?? 0;
+    if (this.now() + tolerance < task.dueAtMs) {
+      return emptyResult();
+    }
+
+    this.state.scheduledTask = null;
+    const notices: RoomNotice[] = [];
+
+    switch (task.kind) {
+      case 'dealing': {
+        if (game.phase === 'DEALING') {
+          this.state.gameState = applyAction(game, { type: 'FINISH_DEALING' }, this.rng);
+        }
+        break;
+      }
+
+      case 'blind_reveal': {
+        if (game.phase === 'BLIND_REVEAL') {
+          this.state.gameState = applyAction(game, { type: 'RESOLVE_BLIND_REVEAL' }, this.rng);
+        }
+        break;
+      }
+
+      case 'trick_advance': {
+        if (game.phase === 'TRICK_RESULT') {
+          this.state.gameState = applyAction(game, { type: 'ADVANCE_AFTER_TRICK' }, this.rng);
+        }
+        break;
+      }
+
+      case 'round_summary_timeout': {
+        if (game.phase === 'ROUND_SUMMARY') {
+          this.state.readyHumanIds = [];
+          this.state.gameState = applyAction(game, { type: 'ADVANCE_AFTER_ROUND' }, this.rng);
+          if (this.state.gameState.phase === 'GAME_OVER') {
+            notices.push(this.createNotice('Partita terminata!', 'info'));
+          }
+        }
+        break;
+      }
+
+      case 'bot_turn': {
+        const targetId = task.actingPlayerId;
+        if (targetId) {
+          const action = getBotAction(game, targetId, this.rng);
+          if (action) {
+            this.state.gameState = applyAction(game, action, this.rng);
+          }
+        }
+        break;
+      }
+
+      case 'turn_timeout': {
+        const targetId = task.actingPlayerId;
+        const currentActingId = this.getCurrentActingPlayerId();
+        if (targetId && currentActingId === targetId) {
+          const action = getSuggestedAction(
+            game,
+            targetId,
+            this.state.settings.botDifficulty,
+            this.rng,
+          );
+          if (action) {
+            const player = game.players.find((p) => p.id === targetId);
+            const member = this.findMember(targetId);
+            this.state.gameState = applyAction(game, action, this.rng);
+
+            if (member && !member.isBot && !member.connected) {
+              const missed = (member.consecutiveDisconnectedTimeouts ?? 0) + 1;
+              member.consecutiveDisconnectedTimeouts = missed;
+
+              if (missed >= DISCONNECTED_AUTO_BOT_THRESHOLD) {
+                const difficulty = this.state.settings.botDifficulty;
+                member.isBot = true;
+                member.connected = true;
+                member.replacedByBot = true;
+                member.botDifficulty = difficulty;
+                // Keep member.sessionToken intact so they can reclaim their seat if they reconnect
+                this.state.gameState = replacePlayerWithBot(
+                  this.state.gameState,
+                  targetId,
+                  difficulty,
+                );
+                notices.push(
+                  this.createNotice(
+                    `${player?.name ?? member.name} ha saltato ${DISCONNECTED_AUTO_BOT_THRESHOLD} turni da disconnesso ed è stato sostituito da un bot.`,
+                    'warning',
+                  ),
+                );
+              } else {
+                notices.push(
+                  this.createNotice(
+                    `${player?.name ?? member.name} disconnesso: mossa automatica (${missed}/${DISCONNECTED_AUTO_BOT_THRESHOLD}).`,
+                    'timeout',
+                  ),
+                );
+              }
+            } else {
+              if (member) member.consecutiveDisconnectedTimeouts = 0;
+              notices.push(
+                this.createNotice(
+                  `Tempo scaduto per ${player?.name ?? 'un giocatore'}: mossa automatica eseguita.`,
+                  'timeout',
+                ),
+              );
+            }
+          }
+        }
+        break;
+      }
+    }
+
+    this.scheduleNextTask();
+    return { broadcast: true, notices };
+  }
+
+  /**
+   * Produces a sanitized, anti-cheat snapshot tailored strictly to `playerId`.
+   * Never leaks `sessionToken` or hidden cards.
+   */
+  public getSnapshotForPlayer(playerId: string): RoomSnapshot | null {
+    const self = this.findMember(playerId);
+    if (!self) return null;
+
+    const readySet = new Set(this.state.readyHumanIds);
+    const members: RoomMember[] = this.state.members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      isBot: m.isBot,
+      ...(m.botDifficulty ? { botDifficulty: m.botDifficulty } : {}),
+      connected: m.connected,
+      isHost: this.state.hostId === m.id,
+      ...(m.replacedByBot ? { replacedByBot: true } : {}),
+      readyForNextRound: readySet.has(m.id),
+    }));
+
+    const task = this.state.scheduledTask;
+    const gameView = this.state.gameState ? getPlayerView(this.state.gameState, playerId) : null;
+
+    return {
+      roomCode: this.state.roomCode,
+      status: this.state.status,
+      hostId: this.state.hostId,
+      yourPlayerId: playerId,
+      settings: cloneSettings(this.state.settings),
+      members,
+      gameView,
+      serverNowMs: this.now(),
+      turnDeadlineMs: task?.kind === 'turn_timeout' ? task.dueAtMs : null,
+      turnTotalMs: task?.kind === 'turn_timeout' ? task.durationMs : null,
+      trickAdvanceDeadlineMs: task?.kind === 'trick_advance' ? task.dueAtMs : null,
+      trickAdvanceTotalMs: task?.kind === 'trick_advance' ? task.durationMs : null,
+      roundSummaryDeadlineMs: task?.kind === 'round_summary_timeout' ? task.dueAtMs : null,
+      roundSummaryTotalMs: task?.kind === 'round_summary_timeout' ? task.durationMs : null,
+      readyHumanIds: [...this.state.readyHumanIds],
+      requiredReadyHumanIds: this.getRequiredReadyHumanIds(),
+    };
+  }
+}

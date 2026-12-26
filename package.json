@@ -8,8 +8,14 @@
   ],
   "scripts": {
     "dev": "npm --workspace=@scommessata/web run dev",
-    "build": "npm --workspace=@scommessata/engine run build && npm --workspace=@scommessata/web run build",
-    "test": "npm --workspace=@scommessata/engine run test",
-    "typecheck": "npm --workspace=@scommessata/engine run typecheck && npm --workspace=@scommessata/web run typecheck"
+    "dev:server": "npm --workspace=@scommessata/engine run build && npm --workspace=@scommessata/server run dev",
+    "dev:web": "npm --workspace=@scommessata/web run dev",
+    "dev:all": "concurrently --kill-others -n SERVER,WEB -c cyan,green \"npm run dev:server\" \"npm run dev:web\"",
+    "build": "npm --workspace=@scommessata/engine run build && npm --workspace=@scommessata/server run build && npm --workspace=@scommessata/web run build",
+    "test": "npm --workspace=@scommessata/engine run test && npm --workspace=@scommessata/server run test",
+    "typecheck": "npm --workspace=@scommessata/engine run typecheck && npm --workspace=@scommessata/server run typecheck && npm --workspace=@scommessata/web run typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
   }
 }

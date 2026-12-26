@@ -31,6 +31,7 @@ export interface GameConfig {
   initialLives: number;
   endMode: EndConditionMode;
   fixedCyclesCount: number;
+  botDifficulty?: BotDifficulty;
 }
 
 export interface PlayerSetup {
