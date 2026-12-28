@@ -280,7 +280,16 @@ export function useOnlineGame(): UseOnlineGameResult {
         intentRef.current = 'join';
         setErrorMessage(null);
         setRoom(snapshot);
-        setChatMessages(snapshot.chatHistory ?? []);
+        const incomingChat = snapshot.chatHistory ?? [];
+        setChatMessages((prev) => {
+          if (
+            prev.length === incomingChat.length &&
+            prev.every((msg, idx) => msg.id === incomingChat[idx]?.id)
+          ) {
+            return prev;
+          }
+          return incomingChat;
+        });
         saveActiveOnlineSession({
           roomCode: snapshot.roomCode,
           nickname: target.nickname,

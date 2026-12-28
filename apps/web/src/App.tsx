@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig } from 'framer-motion';
 import {
   isValidRoomCode,
@@ -101,12 +101,23 @@ export function App() {
     isOpen: isChatOpen,
   });
 
-  const chatControl = {
-    isOpen: isChatOpen,
-    unreadCount: roomChat.unreadCount,
-    onToggle: () => setIsChatOpen((prev) => !prev),
-    buttonRef: chatButtonRef,
-  };
+  const handleToggleChat = useCallback(() => {
+    setIsChatOpen((prev) => !prev);
+  }, []);
+
+  const handleCloseChat = useCallback(() => {
+    setIsChatOpen(false);
+  }, []);
+
+  const chatControl = useMemo(
+    () => ({
+      isOpen: isChatOpen,
+      unreadCount: roomChat.unreadCount,
+      onToggle: handleToggleChat,
+      buttonRef: chatButtonRef,
+    }),
+    [isChatOpen, roomChat.unreadCount, handleToggleChat],
+  );
 
   const hasBlockingModal =
     showStats ||
@@ -295,11 +306,11 @@ export function App() {
             online.connectionStatus === 'idle' ? 'disconnected' : online.connectionStatus
           }
           chatError={online.chatError}
-          previewMessage={roomChat.previewMessage}
+          previewMessages={roomChat.previewMessages}
           mutePreviews={roomChat.mutePreviews}
           hasBlockingModal={hasBlockingModal}
           triggerRef={chatButtonRef}
-          onClose={() => setIsChatOpen(false)}
+          onClose={handleCloseChat}
           onSendMessage={online.sendChatMessage}
           onToggleMutePreviews={roomChat.toggleMutePreviews}
         />

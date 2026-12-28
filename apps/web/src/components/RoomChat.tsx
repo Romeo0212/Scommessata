@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -12,7 +13,9 @@ import { Bell, BellOff, ChevronDown, Eye, MessageCircle, Send, X } from 'lucide-
 import { CHAT_MAX_LENGTH, type ChatMessage } from '@scommessata/engine';
 
 const MUTE_PREVIEWS_STORAGE_KEY = 'scommessata_chat_mute_previews_v1';
-const PREVIEW_DURATION_MS = 3_500;
+const PREVIEW_DURATION_MS = 4_200;
+const MAX_PREVIEW_MESSAGES = 4;
+const NEAR_BOTTOM_THRESHOLD_PX = 24;
 
 const QUICK_REACTIONS: ReadonlyArray<{ text: string; ariaLabel: string }> = [
   { text: '👏', ariaLabel: 'Invia reazione applauso' },
@@ -58,13 +61,13 @@ export interface RoomChatButtonControl {
 
 export interface UseRoomChatStateResult {
   unreadCount: number;
-  previewMessage: ChatMessage | null;
+  previewMessages: ChatMessage[];
   mutePreviews: boolean;
   toggleMutePreviews: () => void;
 }
 
 /**
- * Tracks unread count and non-invasive flash preview pills for incoming messages
+ * Tracks unread count and non-invasive flash previews for incoming messages
  * from other players while the chat panel is closed. Initial room snapshot history
  * never triggers unread badges or toast previews.
  */
@@ -76,45 +79,58 @@ export function useRoomChatState(params: {
 }): UseRoomChatStateResult {
   const { roomCode, messages, playerId, isOpen } = params;
   const [unreadCount, setUnreadCount] = useState(0);
-  const [previewMessage, setPreviewMessage] = useState<ChatMessage | null>(null);
+  const [previewMessages, setPreviewMessages] = useState<ChatMessage[]>([]);
   const [mutePreviews, setMutePreviews] = useState<boolean>(() => loadMutePreviewsPreference());
 
   const activeRoomRef = useRef<string | null>(null);
   const seenIdsRef = useRef<Set<string>>(new Set());
-  const previewTimerRef = useRef<number | null>(null);
+  const previewTimersRef = useRef<Map<string, number>>(new Map());
+  const previewQueueRef = useRef<ChatMessage[]>([]);
   const isOpenRef = useRef(isOpen);
   const mutePreviewsRef = useRef(mutePreviews);
 
   isOpenRef.current = isOpen;
   mutePreviewsRef.current = mutePreviews;
 
-  const clearPreviewTimer = useCallback(() => {
-    if (previewTimerRef.current !== null) {
-      window.clearTimeout(previewTimerRef.current);
-      previewTimerRef.current = null;
+  const clearAllPreviews = useCallback(() => {
+    for (const timerId of previewTimersRef.current.values()) {
+      window.clearTimeout(timerId);
+    }
+    previewTimersRef.current.clear();
+    previewQueueRef.current = [];
+    setPreviewMessages([]);
+  }, []);
+
+  const dismissPreviewById = useCallback((id: string) => {
+    const timerId = previewTimersRef.current.get(id);
+    if (timerId !== undefined) {
+      window.clearTimeout(timerId);
+      previewTimersRef.current.delete(id);
+    }
+    const next = previewQueueRef.current.filter((item) => item.id !== id);
+    if (next.length !== previewQueueRef.current.length) {
+      previewQueueRef.current = next;
+      setPreviewMessages(next);
     }
   }, []);
 
   const toggleMutePreviews = useCallback(() => {
-    setMutePreviews((prev) => {
-      const next = !prev;
-      saveMutePreviewsPreference(next);
-      if (next) {
-        clearPreviewTimer();
-        setPreviewMessage(null);
-      }
-      return next;
-    });
-  }, [clearPreviewTimer]);
+    const next = !mutePreviewsRef.current;
+    mutePreviewsRef.current = next;
+    saveMutePreviewsPreference(next);
+    setMutePreviews(next);
+    if (next) {
+      clearAllPreviews();
+    }
+  }, [clearAllPreviews]);
 
-  // Clear unread badge and active flash preview as soon as the panel opens
+  // Clear unread badge and active flash previews as soon as the panel opens
   useEffect(() => {
     if (isOpen) {
       setUnreadCount(0);
-      clearPreviewTimer();
-      setPreviewMessage(null);
+      clearAllPreviews();
     }
-  }, [isOpen, clearPreviewTimer]);
+  }, [isOpen, clearAllPreviews]);
 
   // Reset tracking when switching rooms or leaving online multiplayer
   useEffect(() => {
@@ -122,8 +138,7 @@ export function useRoomChatState(params: {
       activeRoomRef.current = roomCode;
       seenIdsRef.current = new Set(messages.map((m) => m.id));
       setUnreadCount(0);
-      clearPreviewTimer();
-      setPreviewMessage(null);
+      clearAllPreviews();
       return;
     }
 
@@ -145,22 +160,48 @@ export function useRoomChatState(params: {
     if (!isOpenRef.current) {
       setUnreadCount((prev) => prev + fromOthers.length);
       if (!mutePreviewsRef.current) {
-        const latest = fromOthers[fromOthers.length - 1];
-        setPreviewMessage(latest);
-        clearPreviewTimer();
-        previewTimerRef.current = window.setTimeout(() => {
-          setPreviewMessage(null);
-          previewTimerRef.current = null;
-        }, PREVIEW_DURATION_MS);
+        const incomingIds = new Set(fromOthers.map((m) => m.id));
+        const combined = [
+          ...previewQueueRef.current.filter((item) => !incomingIds.has(item.id)),
+          ...fromOthers,
+        ];
+
+        const overflowCount = Math.max(0, combined.length - MAX_PREVIEW_MESSAGES);
+        if (overflowCount > 0) {
+          for (const evicted of combined.slice(0, overflowCount)) {
+            const evictedTimer = previewTimersRef.current.get(evicted.id);
+            if (evictedTimer !== undefined) {
+              window.clearTimeout(evictedTimer);
+              previewTimersRef.current.delete(evicted.id);
+            }
+          }
+        }
+
+        const nextQueue = combined.slice(-MAX_PREVIEW_MESSAGES);
+        previewQueueRef.current = nextQueue;
+        setPreviewMessages(nextQueue);
+
+        for (const msg of nextQueue) {
+          if (!incomingIds.has(msg.id)) continue;
+          const existingTimer = previewTimersRef.current.get(msg.id);
+          if (existingTimer !== undefined) {
+            window.clearTimeout(existingTimer);
+          }
+          const timerId = window.setTimeout(() => {
+            previewTimersRef.current.delete(msg.id);
+            dismissPreviewById(msg.id);
+          }, PREVIEW_DURATION_MS);
+          previewTimersRef.current.set(msg.id, timerId);
+        }
       }
     }
-  }, [roomCode, messages, playerId, clearPreviewTimer]);
+  }, [roomCode, messages, playerId, clearAllPreviews, dismissPreviewById]);
 
-  useEffect(() => () => clearPreviewTimer(), [clearPreviewTimer]);
+  useEffect(() => () => clearAllPreviews(), [clearAllPreviews]);
 
   return {
     unreadCount,
-    previewMessage,
+    previewMessages,
     mutePreviews,
     toggleMutePreviews,
   };
@@ -192,7 +233,7 @@ export function ChatToggleButton({
       aria-controls="online-room-chat-panel"
       className={`relative flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] sm:text-xs font-semibold transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
         isOpen
-          ? 'bg-amber-400/20 border-amber-300/60 text-amber-50'
+          ? 'z-40 bg-amber-400/20 hover:bg-amber-400/30 border-amber-300/60 text-amber-50'
           : 'bg-black/30 hover:bg-white/10 border-amber-200/18 text-amber-100'
       }`}
     >
@@ -277,7 +318,7 @@ export interface RoomChatOverlayProps {
   playerId: string;
   connectionStatus: 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
   chatError: string | null;
-  previewMessage: ChatMessage | null;
+  previewMessages: ChatMessage[];
   mutePreviews: boolean;
   hasBlockingModal?: boolean;
   triggerRef?: RefObject<HTMLButtonElement | null>;
@@ -292,7 +333,7 @@ export function RoomChatOverlay({
   playerId,
   connectionStatus,
   chatError,
-  previewMessage,
+  previewMessages,
   mutePreviews,
   hasBlockingModal = false,
   triggerRef,
@@ -306,16 +347,28 @@ export function RoomChatOverlay({
   const panelRef = useRef<HTMLElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
-  const wasOpenRef = useRef(false);
+  const wasFocusOpenRef = useRef(false);
+  const wasScrollOpenRef = useRef(false);
+  const isNearBottomRef = useRef(true);
+  const lastTrackedMessageIdRef = useRef<string | null>(null);
+  const lastTrackedMessageCountRef = useRef(0);
 
   const { isMobile, box: mobileBox } = useMobileKeyboardLayout(isOpen);
   const isConnected = connectionStatus === 'connected';
   const canSend = isConnected && draft.trim().length > 0;
 
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
+  const latestMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+  const latestMessageId = latestMessage?.id ?? null;
+  const latestMessageSenderId = latestMessage?.senderId ?? null;
+  const messageCount = messages.length;
+  const latestPreview =
+    previewMessages.length > 0 ? previewMessages[previewMessages.length - 1] : null;
+
+  const scrollToBottom = useCallback(() => {
     const el = listRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior });
+    el.scrollTop = el.scrollHeight;
+    isNearBottomRef.current = true;
     setIsScrolledUp(false);
   }, []);
 
@@ -324,10 +377,9 @@ export function RoomChatOverlay({
   // - Mobile: focus panel container so opening chat or tapping quick reactions never forces keyboard open
   // - Close: return focus to the chat toggle button
   useEffect(() => {
-    if (isOpen && !wasOpenRef.current) {
-      wasOpenRef.current = true;
+    if (isOpen && !wasFocusOpenRef.current) {
+      wasFocusOpenRef.current = true;
       const rafId = window.requestAnimationFrame(() => {
-        scrollToBottom('auto');
         if (isMobile) {
           panelRef.current?.focus({ preventScroll: true });
         } else {
@@ -337,16 +389,15 @@ export function RoomChatOverlay({
       return () => window.cancelAnimationFrame(rafId);
     }
 
-    if (!isOpen && wasOpenRef.current) {
-      wasOpenRef.current = false;
-      setIsScrolledUp(false);
+    if (!isOpen && wasFocusOpenRef.current) {
+      wasFocusOpenRef.current = false;
       if (triggerRef?.current && triggerRef.current.isConnected) {
         triggerRef.current.focus({ preventScroll: true });
       }
     }
 
     return undefined;
-  }, [isOpen, isMobile, scrollToBottom, triggerRef]);
+  }, [isOpen, isMobile, triggerRef]);
 
   // Escape closes the chat panel cleanly when no blocking modal sits above it
   useEffect(() => {
@@ -362,22 +413,71 @@ export function RoomChatOverlay({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, hasBlockingModal, onClose]);
 
-  // Auto-scroll to latest message when new messages arrive and user is near bottom (or sent it themselves)
-  useEffect(() => {
-    if (!isOpen || messages.length === 0) return;
-    const latest = messages[messages.length - 1];
-    if (latest.senderId === playerId || !isScrolledUp) {
-      const rafId = window.requestAnimationFrame(() => scrollToBottom('smooth'));
-      return () => window.cancelAnimationFrame(rafId);
+  // Auto-scroll strictly in two cases:
+  // (a) When the chat panel opens
+  // (b) When a genuinely new message arrives AND either the current user sent it
+  //     or the user was already near the bottom before the new message arrived.
+  // Never re-scrolls on unrelated re-renders, snapshot refreshes, or manual wheel scrolling.
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      wasScrollOpenRef.current = false;
+      lastTrackedMessageIdRef.current = null;
+      lastTrackedMessageCountRef.current = 0;
+      isNearBottomRef.current = true;
+      setIsScrolledUp(false);
+      return;
     }
-    return undefined;
-  }, [isOpen, messages, playerId, isScrolledUp, scrollToBottom]);
+
+    if (!wasScrollOpenRef.current) {
+      wasScrollOpenRef.current = true;
+      lastTrackedMessageIdRef.current = latestMessageId;
+      lastTrackedMessageCountRef.current = messageCount;
+      scrollToBottom();
+      return;
+    }
+
+    if (latestMessageId === null) {
+      lastTrackedMessageIdRef.current = null;
+      lastTrackedMessageCountRef.current = 0;
+      isNearBottomRef.current = true;
+      setIsScrolledUp(false);
+      return;
+    }
+
+    const hasNewMessage =
+      latestMessageId !== lastTrackedMessageIdRef.current ||
+      messageCount > lastTrackedMessageCountRef.current;
+
+    if (!hasNewMessage) return;
+
+    lastTrackedMessageIdRef.current = latestMessageId;
+    lastTrackedMessageCountRef.current = messageCount;
+
+    if (latestMessageSenderId === playerId || isNearBottomRef.current) {
+      scrollToBottom();
+    } else {
+      const el = listRef.current;
+      if (el) {
+        const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+        setIsScrolledUp(distanceFromBottom > NEAR_BOTTOM_THRESHOLD_PX);
+      }
+    }
+  }, [
+    isOpen,
+    latestMessageId,
+    latestMessageSenderId,
+    messageCount,
+    playerId,
+    scrollToBottom,
+  ]);
 
   const handleListScroll = () => {
     const el = listRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    setIsScrolledUp(distanceFromBottom > 36);
+    const nearBottom = distanceFromBottom <= NEAR_BOTTOM_THRESHOLD_PX;
+    isNearBottomRef.current = nearBottom;
+    setIsScrolledUp(!nearBottom);
   };
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
@@ -396,48 +496,95 @@ export function RoomChatOverlay({
 
   return (
     <>
-      {/* Non-invasive flash preview pill when chat is closed (top-right, pointer-events-none) */}
-      <AnimatePresence>
-        {!isOpen && !mutePreviews && previewMessage && (
-          <motion.div
-            key={previewMessage.id}
-            aria-hidden="true"
-            initial={{ opacity: 0, y: -6, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.96 }}
-            transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="pointer-events-none fixed top-11 sm:top-12 right-2 sm:right-5 z-30 max-w-[min(264px,calc(100vw-1rem))] rounded-2xl bg-[#0c1f18]/92 border border-amber-300/35 px-3 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.55)] backdrop-blur-md"
-          >
-            <div className="flex items-center gap-1.5 text-[11px] leading-snug text-amber-50 min-w-0">
-              <MessageCircle className="w-3 h-3 text-amber-300 shrink-0" />
-              <span className="font-bold text-amber-300 shrink-0 max-w-[96px] truncate">
-                {previewMessage.senderName}
-              </span>
-              {previewMessage.isSpectator && (
-                <span className="px-1 py-[0.5px] rounded-full bg-sky-500/20 border border-sky-400/35 text-sky-200 text-[9px] font-bold shrink-0">
-                  Spett.
+      {/* Non-invasive flash previews when chat is closed (pointer-events-none) */}
+      {/* Mobile (< sm): single compact micro-pill */}
+      {isMobile && (
+        <AnimatePresence>
+          {!isOpen && !mutePreviews && latestPreview && (
+            <motion.div
+              key={latestPreview.id}
+              aria-hidden="true"
+              initial={{ opacity: 0, y: -6, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.96 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="sm:hidden pointer-events-none fixed top-11 right-2 z-30 max-w-[min(264px,calc(100vw-1rem))] rounded-2xl bg-[#0c1f18]/92 border border-amber-300/35 px-3 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.55)] backdrop-blur-md"
+            >
+              <div className="flex items-center gap-1.5 text-[11px] leading-snug text-amber-50 min-w-0">
+                <MessageCircle className="w-3 h-3 text-amber-300 shrink-0" />
+                <span className="font-bold text-amber-300 shrink-0 max-w-[96px] truncate">
+                  {latestPreview.senderName}
                 </span>
-              )}
-              <span className="text-amber-50/90 truncate">{previewMessage.text}</span>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                {latestPreview.isSpectator && (
+                  <span className="px-1 py-[0.5px] rounded-full bg-sky-500/20 border border-sky-400/35 text-sky-200 text-[9px] font-bold shrink-0">
+                    Spett.
+                  </span>
+                )}
+                <span className="text-amber-50/90 truncate">{latestPreview.text}</span>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      )}
 
-      {/* Mobile-only light tap-outside backdrop for effortless 1-tap dismiss */}
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            aria-hidden="true"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            onClick={onClose}
-            className="sm:hidden fixed inset-0 z-30 bg-black/25"
-          />
-        )}
-      </AnimatePresence>
+      {/* Desktop / Tablet (sm+): readable vertical column stack (up to 4 recent messages) */}
+      {!isMobile && (
+        <div
+          aria-hidden="true"
+          className="hidden sm:flex pointer-events-none fixed top-14 right-5 z-30 flex-col items-end gap-2 w-[304px] md:w-[324px] max-w-[calc(100vw-2.5rem)]"
+        >
+          <AnimatePresence initial={false} mode="popLayout">
+            {!isOpen &&
+              !mutePreviews &&
+              previewMessages.map((msg) => {
+                const timeStr = formatMessageTime(msg.timestamp);
+                return (
+                  <motion.div
+                    key={msg.id}
+                    layout
+                    initial={{ opacity: 0, x: 18, scale: 0.96 }}
+                    animate={{ opacity: 1, x: 0, scale: 1 }}
+                    exit={{ opacity: 0, x: 14, scale: 0.95 }}
+                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    className="pointer-events-none w-full rounded-2xl bg-[#091712]/94 border border-amber-300/40 ring-1 ring-amber-200/10 px-3.5 py-2.5 shadow-[0_14px_34px_rgba(0,0,0,0.68),0_2px_10px_rgba(0,0,0,0.45)] backdrop-blur-md"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="flex items-center justify-center w-5 h-5 rounded-full bg-amber-400/15 border border-amber-300/35 shrink-0">
+                        <MessageCircle className="w-3 h-3 text-amber-300" />
+                      </span>
+                      <span className="text-xs font-bold text-amber-300 truncate">
+                        {msg.senderName}
+                      </span>
+                      {msg.isSpectator && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full bg-sky-500/20 border border-sky-400/35 text-sky-200 text-[10px] font-bold shrink-0">
+                          <Eye className="w-2.5 h-2.5 shrink-0" />
+                          Spett.
+                        </span>
+                      )}
+                      {timeStr && (
+                        <span className="ml-auto text-[10px] font-medium text-amber-100/50 tabular-nums shrink-0">
+                          {timeStr}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 pl-7 text-[13px] leading-snug text-amber-50/95 break-words line-clamp-2">
+                      {msg.text}
+                    </p>
+                  </motion.div>
+                );
+              })}
+          </AnimatePresence>
+        </div>
+      )}
+
+      {/* Click-outside dismiss backdrop (subtle dim on mobile, transparent on desktop/tablet) */}
+      <div
+        aria-hidden="true"
+        onClick={isOpen ? onClose : undefined}
+        className={`fixed inset-0 z-30 bg-black/25 sm:bg-transparent transition-opacity duration-150 ${
+          isOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+      />
 
       {/* Floating Overlay Chat Panel (fixed, never resizes or shifts the game table) */}
       <AnimatePresence>
@@ -579,7 +726,7 @@ export function RoomChatOverlay({
               {isScrolledUp && messages.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => scrollToBottom('smooth')}
+                  onClick={scrollToBottom}
                   aria-label="Vai agli ultimi messaggi"
                   className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#102b21]/95 hover:bg-[#15392b] border border-amber-300/45 text-[10px] font-bold text-amber-200 shadow-lg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                 >
