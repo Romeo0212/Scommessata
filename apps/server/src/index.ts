@@ -8,16 +8,26 @@ import {
 import {
   normalizeRoomCode,
   type ClientMessage,
+  type RoomErrorCode,
   type ServerMessage,
 } from '@scommessata/engine';
 import {
+  LOBBY_DIRECTORY_SINGLETON_NAME,
+  LobbyDirectory,
+} from './lobbyDirectory.js';
+import {
+  MAX_PLAYERS,
   RoomController,
   type ControllerResult,
+  type RoomDirectoryMetadata,
   type RoomInternalState,
 } from './roomController.js';
 
+export { LobbyDirectory };
+
 export interface Env {
   ScommessataRoom: DurableObjectNamespace<ScommessataRoom>;
+  LobbyDirectory: DurableObjectNamespace<LobbyDirectory>;
 }
 
 interface ConnState {
@@ -26,6 +36,35 @@ interface ConnState {
 
 const STORAGE_KEY = 'room_state';
 const ALARM_EARLY_TOLERANCE_MS = 50;
+const DIRECTORY_HEARTBEAT_INTERVAL_MS = 5 * 60 * 1_000;
+
+const CORS_HEADERS: Record<string, string> = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, POST, HEAD, OPTIONS',
+  'access-control-allow-headers': 'content-type, authorization, *',
+  'access-control-max-age': '86400',
+};
+
+function getLobbyDirectoryStub(env: Env): DurableObjectStub<LobbyDirectory> {
+  return env.LobbyDirectory.get(
+    env.LobbyDirectory.idFromName(LOBBY_DIRECTORY_SINGLETON_NAME),
+  );
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      ...CORS_HEADERS,
+    },
+  });
+}
+
+function directoryMetadataSignature(meta: RoomDirectoryMetadata): string {
+  return `${meta.status}|${meta.humanCount}|${meta.botCount}|${meta.hostName}|${meta.name}|${meta.visibility}`;
+}
 
 function parseClientMessage(raw: WSMessage): ClientMessage | null {
   if (typeof raw !== 'string') return null;
@@ -49,7 +88,8 @@ function sendJson(connection: Connection, message: ServerMessage): void {
 }
 
 /**
- * Authoritative Cloudflare Durable Object managing a single private Scommessata room.
+ * Authoritative Cloudflare Durable Object managing a single Scommessata room
+ * (public or private) and synchronizing its lifecycle with `LobbyDirectory`.
  * Uses SQLite-backed Durable Objects (`new_sqlite_classes` in wrangler.jsonc) for Free Tier support.
  */
 export class ScommessataRoom extends Server<Env> {
@@ -58,6 +98,9 @@ export class ScommessataRoom extends Server<Env> {
   };
 
   private controller!: RoomController;
+  private lastDirectorySyncAt = 0;
+  private lastDirectorySignature = '';
+  private creatingRoom = false;
 
   /**
    * Resolves the room code safely across all DO wake-up paths.
@@ -124,6 +167,49 @@ export class ScommessataRoom extends Server<Env> {
       await this.ctx.storage.setAlarm(nextAlarmMs);
     } else {
       await this.ctx.storage.deleteAlarm();
+    }
+  }
+
+  private async syncDirectory(options?: {
+    force?: boolean;
+    unregister?: boolean;
+    roomCodeOverride?: string;
+  }): Promise<void> {
+    if (!this.env.LobbyDirectory) return;
+
+    const directory = getLobbyDirectoryStub(this.env);
+    if (options?.unregister || !this.controller.isInitialized()) {
+      const code = normalizeRoomCode(options?.roomCodeOverride || this.safeGetRoomCode());
+      this.lastDirectorySignature = '';
+      this.lastDirectorySyncAt = 0;
+      if (!code) return;
+      try {
+        await directory.unregisterLobby(code);
+      } catch (err) {
+        console.error('Failed to unregister lobby from directory:', err);
+      }
+      return;
+    }
+
+    const meta = this.controller.getDirectoryMetadata();
+    if (!meta) return;
+
+    const sig = directoryMetadataSignature(meta);
+    const nowMs = Date.now();
+    if (
+      !options?.force &&
+      sig === this.lastDirectorySignature &&
+      nowMs - this.lastDirectorySyncAt < DIRECTORY_HEARTBEAT_INTERVAL_MS
+    ) {
+      return;
+    }
+
+    try {
+      await directory.upsertLobby(meta);
+      this.lastDirectorySignature = sig;
+      this.lastDirectorySyncAt = nowMs;
+    } catch (err) {
+      console.error('Failed to sync lobby with directory:', err);
     }
   }
 
@@ -206,10 +292,124 @@ export class ScommessataRoom extends Server<Env> {
         return;
       }
 
+      const isExistingSession = this.controller.hasSessionToken(msg.sessionToken);
+      const isCreatingNewRoom =
+        !this.controller.isInitialized() && !isExistingSession && msg.intent !== 'join';
+
+      if (isCreatingNewRoom) {
+        if (this.creatingRoom) {
+          sendJson(connection, {
+            type: 'error',
+            code: 'INVALID_STATE',
+            message: 'Creazione della lobby già in corso, riprova tra un istante.',
+          });
+          return;
+        }
+
+        const prepared = this.controller.prepareCreateMetadata({
+          sessionToken: msg.sessionToken,
+          nickname: msg.nickname,
+          lobbyName: msg.lobbyName,
+          visibility: msg.visibility,
+        });
+        if (!prepared.ok) {
+          sendJson(connection, {
+            type: 'error',
+            code: prepared.code,
+            message: prepared.message,
+          });
+          return;
+        }
+
+        this.creatingRoom = true;
+        try {
+          if (this.env.LobbyDirectory) {
+            let regResult:
+              | { ok: true }
+              | { ok: false; code: RoomErrorCode; message: string };
+            try {
+              regResult = await getLobbyDirectoryStub(this.env).registerLobby({
+                roomCode: prepared.roomCode,
+                name: prepared.name,
+                visibility: prepared.visibility,
+                status: 'waiting',
+                humanCount: 1,
+                botCount: 0,
+                maxPlayers: MAX_PLAYERS,
+                hostName: prepared.hostName,
+                createdAt: prepared.createdAt,
+              });
+            } catch (err) {
+              console.error('Failed to register lobby in directory:', err);
+              sendJson(connection, {
+                type: 'error',
+                code: 'INVALID_STATE',
+                message: 'Impossibile registrare la lobby al momento. Riprova.',
+              });
+              return;
+            }
+
+            if (!regResult.ok) {
+              sendJson(connection, {
+                type: 'error',
+                code: regResult.code,
+                message: regResult.message,
+              });
+              return;
+            }
+          }
+
+          if (this.controller.isInitialized()) {
+            sendJson(connection, {
+              type: 'error',
+              code: 'INVALID_STATE',
+              message: 'Esiste già una stanza con questo codice. Riprova a creare la lobby.',
+            });
+            return;
+          }
+
+          const result = this.controller.handleJoin({
+            sessionToken: msg.sessionToken,
+            nickname: msg.nickname,
+            intent: msg.intent,
+            lobbyName: prepared.name,
+            visibility: prepared.visibility,
+          });
+
+          if (result.error || !result.joinedPlayerId) {
+            await this.syncDirectory({
+              unregister: true,
+              roomCodeOverride: prepared.roomCode,
+            });
+            sendJson(connection, {
+              type: 'error',
+              code: result.error?.code ?? 'INVALID_ACTION',
+              message: result.error?.message ?? 'Impossibile creare la stanza.',
+            });
+            return;
+          }
+
+          const meta = this.controller.getDirectoryMetadata();
+          if (meta) {
+            this.lastDirectorySignature = directoryMetadataSignature(meta);
+            this.lastDirectorySyncAt = Date.now();
+          }
+
+          connection.setState({ playerId: result.joinedPlayerId });
+          await this.persistAndSyncAlarm(result.shouldClearStorage);
+          this.broadcastResult(result);
+          return;
+        } finally {
+          this.creatingRoom = false;
+        }
+      }
+
       const result = this.controller.handleJoin({
         sessionToken: msg.sessionToken,
         nickname: msg.nickname,
         intent: msg.intent,
+        lobbyName: msg.lobbyName,
+        visibility: msg.visibility,
       });
 
       if (result.error || !result.joinedPlayerId) {
@@ -227,6 +427,7 @@ export class ScommessataRoom extends Server<Env> {
       }
 
       await this.persistAndSyncAlarm(result.shouldClearStorage);
+      await this.syncDirectory();
       this.broadcastResult(result);
       return;
     }
@@ -241,6 +442,7 @@ export class ScommessataRoom extends Server<Env> {
       return;
     }
 
+    const roomCodeBefore = this.safeGetRoomCode();
     let result: ControllerResult;
     switch (msg.type) {
       case 'update_settings':
@@ -360,6 +562,10 @@ export class ScommessataRoom extends Server<Env> {
     }
 
     await this.persistAndSyncAlarm(result.shouldClearStorage);
+    await this.syncDirectory({
+      unregister: Boolean(result.shouldClearStorage),
+      roomCodeOverride: roomCodeBefore,
+    });
     this.broadcastResult(result);
   }
 
@@ -371,10 +577,15 @@ export class ScommessataRoom extends Server<Env> {
       return;
     }
 
+    const roomCodeBefore = this.safeGetRoomCode();
     const result = this.controller.handleDisconnect(playerId);
-    if (!result.broadcast && result.notices.length === 0) return;
+    if (!result.broadcast && result.notices.length === 0 && !result.shouldClearStorage) return;
 
     await this.persistAndSyncAlarm(result.shouldClearStorage);
+    await this.syncDirectory({
+      unregister: Boolean(result.shouldClearStorage),
+      roomCodeOverride: roomCodeBefore,
+    });
     this.broadcastResult(result);
   }
 
@@ -393,8 +604,13 @@ export class ScommessataRoom extends Server<Env> {
       return;
     }
 
+    const roomCodeBefore = this.safeGetRoomCode();
     const result = this.controller.handleAlarm({ allowEarlyMs: ALARM_EARLY_TOLERANCE_MS });
     await this.persistAndSyncAlarm(result.shouldClearStorage);
+    await this.syncDirectory({
+      unregister: Boolean(result.shouldClearStorage),
+      roomCodeOverride: roomCodeBefore,
+    });
     this.broadcastResult(result);
   }
 }
@@ -402,21 +618,89 @@ export class ScommessataRoom extends Server<Env> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === '/health') {
-      return new Response(
-        JSON.stringify({ ok: true, service: 'scommessata-server' }),
-        {
-          headers: {
-            'content-type': 'application/json',
-            'access-control-allow-origin': '*',
-          },
-        },
-      );
+
+    if (
+      request.method === 'OPTIONS' &&
+      (url.pathname === '/health' || url.pathname.startsWith('/api/'))
+    ) {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
-    const partyResponse = await routePartykitRequest(request, env, { cors: true });
+    if (url.pathname === '/health') {
+      return jsonResponse({ ok: true, service: 'scommessata-server' });
+    }
+
+    if (url.pathname === '/api/lobbies' && request.method === 'GET') {
+      const data = await getLobbyDirectoryStub(env).listLobbies();
+      return jsonResponse(data, 200);
+    }
+
+    if (url.pathname === '/api/lobbies/verify-code' && request.method === 'POST') {
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse(
+          {
+            ok: false,
+            code: 'INVALID_MESSAGE' satisfies RoomErrorCode,
+            message: 'Richiesta JSON non valida.',
+          },
+          400,
+        );
+      }
+
+      const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : null;
+      const lobbyId = typeof obj?.lobbyId === 'string' ? obj.lobbyId : '';
+      const roomCode = typeof obj?.roomCode === 'string' ? obj.roomCode : '';
+      if (!lobbyId || !roomCode) {
+        return jsonResponse(
+          {
+            ok: false,
+            code: 'INVALID_MESSAGE' satisfies RoomErrorCode,
+            message: 'Inserisci un codice stanza valido.',
+          },
+          400,
+        );
+      }
+
+      const verification = await getLobbyDirectoryStub(env).verifyLobbyCode({
+        lobbyId,
+        roomCode,
+      });
+
+      if (verification.ok) {
+        return jsonResponse(verification, 200);
+      }
+
+      const status =
+        verification.code === 'ROOM_NOT_FOUND'
+          ? 404
+          : verification.code === 'GAME_ALREADY_STARTED'
+            ? 409
+            : verification.code === 'WRONG_ROOM_CODE'
+              ? 403
+              : 400;
+      return jsonResponse(verification, status);
+    }
+
+    const partyResponse = await routePartykitRequest(request, env, {
+      cors: true,
+      onBeforeConnect: (_req, lobby) => {
+        if (lobby.party !== 'scommessata-room') {
+          return new Response('Not Found', { status: 404 });
+        }
+        return undefined;
+      },
+      onBeforeRequest: (_req, lobby) => {
+        if (lobby.party !== 'scommessata-room') {
+          return new Response('Not Found', { status: 404 });
+        }
+        return undefined;
+      },
+    });
     if (partyResponse) return partyResponse;
 
-    return new Response('Not Found', { status: 404 });
+    return new Response('Not Found', { status: 404, headers: CORS_HEADERS });
   },
 } satisfies ExportedHandler<Env>;

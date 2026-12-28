@@ -48,6 +48,74 @@ export type TurnTimerSeconds = null | 20 | 30 | 45;
 
 export type TrickPauseMode = '3s' | '5s' | 'host';
 
+export type LobbyVisibility = 'public' | 'private';
+
+export type PublicLobbyStatus = 'waiting' | 'in_game';
+
+export const LOBBY_NAME_MIN_LENGTH = 2;
+
+export const LOBBY_NAME_MAX_LENGTH = 32;
+
+/**
+ * Normalizes a lobby display name: converts line breaks/tabs to spaces, trims ends,
+ * and collapses consecutive whitespace into single spaces while preserving casing.
+ */
+export function normalizeLobbyName(raw: string): string {
+  return raw.replace(/[\r\n\t]+/g, ' ').trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * Case-insensitive normalized key used to enforce unique active lobby names.
+ */
+export function normalizeLobbyNameKey(raw: string): string {
+  return normalizeLobbyName(raw).toLowerCase();
+}
+
+export type LobbyNameValidationResult =
+  | { ok: true; name: string; key: string }
+  | { ok: false; code: 'INVALID_LOBBY_NAME'; message: string };
+
+/**
+ * Validates a user-provided lobby name (trimmed, collapsed spaces, length 2-32 chars).
+ */
+export function validateLobbyName(raw: string): LobbyNameValidationResult {
+  const name = normalizeLobbyName(raw);
+  if (name.length < LOBBY_NAME_MIN_LENGTH) {
+    return {
+      ok: false,
+      code: 'INVALID_LOBBY_NAME',
+      message: `Il nome della lobby deve avere almeno ${LOBBY_NAME_MIN_LENGTH} caratteri.`,
+    };
+  }
+  if (name.length > LOBBY_NAME_MAX_LENGTH) {
+    return {
+      ok: false,
+      code: 'INVALID_LOBBY_NAME',
+      message: `Il nome della lobby può avere al massimo ${LOBBY_NAME_MAX_LENGTH} caratteri.`,
+    };
+  }
+  return {
+    ok: true,
+    name,
+    key: name.toLowerCase(),
+  };
+}
+
+/**
+ * Generates a sensible default lobby name derived from the host's nickname.
+ */
+export function buildDefaultLobbyName(nickname: string): string {
+  const cleanNick = normalizeLobbyName(nickname);
+  const candidate = cleanNick.length > 0 ? `Tavolo di ${cleanNick}` : 'Tavolo Scommessata';
+  if (candidate.length <= LOBBY_NAME_MAX_LENGTH) return candidate;
+  let end = LOBBY_NAME_MAX_LENGTH;
+  const lastCode = candidate.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    end -= 1;
+  }
+  return candidate.slice(0, end).trimEnd();
+}
+
 export interface LobbySettings {
   initialLives: number;
   endMode: EndConditionMode;
@@ -105,10 +173,40 @@ export type RoomErrorCode =
   | 'INVALID_STATE'
   | 'INVALID_ACTION'
   | 'INVALID_MESSAGE'
-  | 'CHAT_RATE_LIMITED';
+  | 'CHAT_RATE_LIMITED'
+  | 'LOBBY_NAME_TAKEN'
+  | 'INVALID_LOBBY_NAME'
+  | 'WRONG_ROOM_CODE';
+
+export interface PublicLobbyEntry {
+  /** Opaque stable ID for this lobby record (never equals or leaks private room codes). */
+  id: string;
+  name: string;
+  visibility: LobbyVisibility;
+  status: PublicLobbyStatus;
+  humanCount: number;
+  botCount: number;
+  maxPlayers: number;
+  hostName: string;
+  createdAt: number;
+  updatedAt: number;
+  /** Present ONLY when `visibility === 'public'`. Never exposed for private lobbies. */
+  roomCode?: string;
+}
+
+export interface LobbiesListResponse {
+  lobbies: PublicLobbyEntry[];
+  serverNowMs: number;
+}
+
+export type VerifyLobbyCodeResponse =
+  | { ok: true; roomCode: string }
+  | { ok: false; code: RoomErrorCode; message: string };
 
 export interface RoomSnapshot {
   roomCode: string;
+  lobbyName: string;
+  visibility: LobbyVisibility;
   status: 'LOBBY' | 'PLAYING';
   hostId: string | null;
   yourPlayerId: string;
@@ -128,7 +226,14 @@ export interface RoomSnapshot {
 }
 
 export type ClientMessage =
-  | { type: 'join'; sessionToken: string; nickname: string; intent?: 'create' | 'join' }
+  | {
+      type: 'join';
+      sessionToken: string;
+      nickname: string;
+      intent?: 'create' | 'join';
+      lobbyName?: string;
+      visibility?: LobbyVisibility;
+    }
   | { type: 'update_settings'; settings: Partial<LobbySettings> }
   | { type: 'add_bot' }
   | { type: 'remove_bot'; botId: string }

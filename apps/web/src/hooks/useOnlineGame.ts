@@ -11,7 +11,9 @@ import {
   type ChatMessage,
   type ClientMessage,
   type LobbySettings,
+  type LobbyVisibility,
   type PlayerView,
+  type RoomErrorCode,
   type RoomNotice,
   type RoomSnapshot,
   type ServerMessage,
@@ -36,6 +38,14 @@ interface ActiveConnectionTarget {
   roomCode: string;
   nickname: string;
   intent: 'create' | 'join';
+  lobbyName?: string;
+  visibility?: LobbyVisibility;
+}
+
+export interface CreateRoomParams {
+  nickname: string;
+  lobbyName: string;
+  visibility: LobbyVisibility;
 }
 
 export interface UseOnlineGameResult {
@@ -57,6 +67,7 @@ export interface UseOnlineGameResult {
   isHost: boolean;
   connectionStatus: ConnectionStatus;
   errorMessage: string | null;
+  errorCode: RoomErrorCode | null;
   clearError: () => void;
   notice: RoomNotice | null;
   dismissNotice: () => void;
@@ -67,7 +78,7 @@ export interface UseOnlineGameResult {
   turnTimer: TimerWindow | null;
   trickTimer: TimerWindow | null;
   roundSummaryTimer: TimerWindow | null;
-  createRoom: (nickname: string) => void;
+  createRoom: (params: CreateRoomParams) => void;
   joinRoom: (roomCode: string, nickname: string) => void;
   updateSettings: (settings: Partial<LobbySettings>) => void;
   addBot: () => void;
@@ -110,6 +121,7 @@ export function useOnlineGame(): UseOnlineGameResult {
   const [room, setRoom] = useState<RoomSnapshot | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<RoomErrorCode | null>(null);
   const [notice, setNotice] = useState<RoomNotice | null>(null);
   const [skipToastMessage, setSkipToastMessage] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -141,7 +153,10 @@ export function useOnlineGame(): UseOnlineGameResult {
     socket.send(JSON.stringify(message));
   }, []);
 
-  const clearError = useCallback(() => setErrorMessage(null), []);
+  const clearError = useCallback(() => {
+    setErrorMessage(null);
+    setErrorCode(null);
+  }, []);
 
   const clearChatError = useCallback(() => {
     if (chatErrorTimerRef.current !== null) {
@@ -182,10 +197,11 @@ export function useOnlineGame(): UseOnlineGameResult {
   }, []);
 
   const createRoom = useCallback(
-    (nickname: string) => {
+    ({ nickname, lobbyName, visibility }: CreateRoomParams) => {
       const code = generateRoomCode();
       const safeName = nickname.trim() || 'Ospite';
       setErrorMessage(null);
+      setErrorCode(null);
       setNotice(null);
       setRoom(null);
       setSkipToastMessage(null);
@@ -195,7 +211,13 @@ export function useOnlineGame(): UseOnlineGameResult {
       hasJoinedOnceRef.current = false;
       resetMatchStatsTracking(code);
       setConnectionStatus('connecting');
-      setTarget({ roomCode: code, nickname: safeName, intent: 'create' });
+      setTarget({
+        roomCode: code,
+        nickname: safeName,
+        intent: 'create',
+        lobbyName,
+        visibility,
+      });
     },
     [resetMatchStatsTracking, clearChatError],
   );
@@ -204,11 +226,13 @@ export function useOnlineGame(): UseOnlineGameResult {
     (rawCode: string, nickname: string) => {
       const code = normalizeRoomCode(rawCode);
       if (!isValidRoomCode(code)) {
+        setErrorCode('WRONG_ROOM_CODE');
         setErrorMessage('Codice stanza non valido (5 caratteri, senza O/0 o I/1).');
         return;
       }
       const safeName = nickname.trim() || 'Ospite';
       setErrorMessage(null);
+      setErrorCode(null);
       setNotice(null);
       setRoom(null);
       setSkipToastMessage(null);
@@ -234,6 +258,7 @@ export function useOnlineGame(): UseOnlineGameResult {
     setNotice(null);
     setSkipToastMessage(null);
     setErrorMessage(null);
+    setErrorCode(null);
     setChatMessages([]);
     clearChatError();
     setTurnRemainingSeconds(null);
@@ -252,12 +277,19 @@ export function useOnlineGame(): UseOnlineGameResult {
     const handleOpen = () => {
       if (cancelled || !socket) return;
       setConnectionStatus('connected');
+      const activeIntent = hasJoinedOnceRef.current ? 'join' : intentRef.current;
       socket.send(
         JSON.stringify({
           type: 'join',
           sessionToken: tokenValue,
           nickname: target.nickname,
-          intent: hasJoinedOnceRef.current ? 'join' : intentRef.current,
+          intent: activeIntent,
+          ...(activeIntent === 'create'
+            ? {
+                lobbyName: target.lobbyName,
+                visibility: target.visibility,
+              }
+            : {}),
         } satisfies ClientMessage),
       );
     };
@@ -279,6 +311,7 @@ export function useOnlineGame(): UseOnlineGameResult {
         hasJoinedOnceRef.current = true;
         intentRef.current = 'join';
         setErrorMessage(null);
+        setErrorCode(null);
         setRoom(snapshot);
         const incomingChat = snapshot.chatHistory ?? [];
         setChatMessages((prev) => {
@@ -339,13 +372,10 @@ export function useOnlineGame(): UseOnlineGameResult {
           return;
         }
 
-        const fatalBeforeJoin =
-          !hasJoinedOnceRef.current &&
-          (data.code === 'ROOM_NOT_FOUND' ||
-            data.code === 'ROOM_FULL' ||
-            data.code === 'GAME_ALREADY_STARTED');
+        const fatalBeforeJoin = !hasJoinedOnceRef.current;
 
         setErrorMessage(data.message);
+        setErrorCode(data.code);
         if (fatalBeforeJoin) {
           clearActiveOnlineSession();
           setUrlRoomParam(null);
@@ -603,6 +633,7 @@ export function useOnlineGame(): UseOnlineGameResult {
     isHost,
     connectionStatus,
     errorMessage,
+    errorCode,
     clearError,
     notice,
     dismissNotice,

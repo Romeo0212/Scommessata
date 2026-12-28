@@ -1,5 +1,6 @@
 import {
   applyAction,
+  buildDefaultLobbyName,
   CHAT_HISTORY_LIMIT,
   CHAT_MAX_LENGTH,
   createInitialState,
@@ -12,6 +13,7 @@ import {
   normalizeRoomCode,
   replacePlayerWithBot,
   restoreBotToHuman,
+  validateLobbyName,
   type AceChoice,
   type BotDifficulty,
   type CardId,
@@ -19,7 +21,9 @@ import {
   type EndConditionMode,
   type GameState,
   type LobbySettings,
+  type LobbyVisibility,
   type PlayerSetup,
+  type PublicLobbyStatus,
   type RngFn,
   type RoomErrorCode,
   type RoomMember,
@@ -40,6 +44,7 @@ export const BOT_TURN_MAX_MS = 1_000;
 export const DISCONNECTED_GRACE_MS = 5_000;
 export const DISCONNECTED_FIRST_TURN_FALLBACK_MS = 30_000;
 export const DISCONNECTED_AUTO_BOT_THRESHOLD = 2;
+export const ABANDONED_ROOM_TIMEOUT_MS = 2 * 60 * 1_000;
 export const CHAT_RATE_LIMIT_MAX_MESSAGES = 4;
 export const CHAT_RATE_LIMIT_WINDOW_MS = 4_000;
 
@@ -60,7 +65,8 @@ export type ScheduledTaskKind =
   | 'turn_timeout'
   | 'blind_reveal'
   | 'trick_advance'
-  | 'round_summary_timeout';
+  | 'round_summary_timeout'
+  | 'abandoned_cleanup';
 
 export interface ScheduledTask {
   kind: ScheduledTaskKind;
@@ -88,6 +94,9 @@ export interface InternalMember {
 
 export interface RoomInternalState {
   roomCode: string;
+  lobbyName: string;
+  visibility: LobbyVisibility;
+  createdAt: number;
   initialized: boolean;
   status: 'LOBBY' | 'PLAYING';
   hostId: string | null;
@@ -104,6 +113,33 @@ export interface RoomInternalState {
   nextChatSeq?: number;
   chatRateLimitByPlayer?: Record<string, number[]>;
 }
+
+export interface RoomDirectoryMetadata {
+  roomCode: string;
+  name: string;
+  visibility: LobbyVisibility;
+  status: PublicLobbyStatus;
+  humanCount: number;
+  botCount: number;
+  maxPlayers: number;
+  hostName: string;
+  createdAt: number;
+}
+
+export type PreparedCreateMetadataResult =
+  | {
+      ok: true;
+      roomCode: string;
+      name: string;
+      visibility: LobbyVisibility;
+      hostName: string;
+      createdAt: number;
+    }
+  | {
+      ok: false;
+      code: RoomErrorCode;
+      message: string;
+    };
 
 export interface ControllerResult {
   broadcast: boolean;
@@ -152,6 +188,10 @@ function isValidTrickPauseMode(val: unknown): val is TrickPauseMode {
   return val === '3s' || val === '5s' || val === 'host';
 }
 
+function isValidLobbyVisibility(val: unknown): val is LobbyVisibility {
+  return val === 'public' || val === 'private';
+}
+
 function cloneSettings(s: LobbySettings): LobbySettings {
   return { ...s };
 }
@@ -159,6 +199,9 @@ function cloneSettings(s: LobbySettings): LobbySettings {
 function createEmptyRoomState(roomCode: string): RoomInternalState {
   return {
     roomCode: normalizeRoomCode(roomCode),
+    lobbyName: '',
+    visibility: 'private',
+    createdAt: 0,
     initialized: false,
     status: 'LOBBY',
     hostId: null,
@@ -206,6 +249,18 @@ export class RoomController {
       ? {
           ...savedState,
           roomCode: normalizeRoomCode(savedState.roomCode || roomCode),
+          lobbyName:
+            typeof savedState.lobbyName === 'string' && savedState.lobbyName.trim().length > 0
+              ? savedState.lobbyName
+              : buildDefaultLobbyName(
+                  savedState.members.find((m) => m.id === savedState.hostId)?.name ??
+                    savedState.members.find((m) => !m.isBot)?.name ??
+                    '',
+                ),
+          visibility: isValidLobbyVisibility(savedState.visibility)
+            ? savedState.visibility
+            : 'private',
+          createdAt: typeof savedState.createdAt === 'number' ? savedState.createdAt : this.now(),
           settings: { ...DEFAULT_LOBBY_SETTINGS, ...savedState.settings },
           members: savedState.members.map((m) => ({ ...m })),
           readyHumanIds: [...(savedState.readyHumanIds ?? [])],
@@ -255,6 +310,80 @@ export class RoomController {
 
   public getHostId(): string | null {
     return this.state.hostId;
+  }
+
+  public hasSessionToken(rawToken: string): boolean {
+    const token = rawToken.trim();
+    if (token.length < 4 || token.length > 128) return false;
+    return this.state.members.some((m) => m.sessionToken === token);
+  }
+
+  /**
+   * Validates lobby creation fields before reserving the name in `LobbyDirectory`.
+   */
+  public prepareCreateMetadata(params: {
+    sessionToken: string;
+    nickname: string;
+    lobbyName?: string;
+    visibility?: LobbyVisibility;
+  }): PreparedCreateMetadataResult {
+    const token = params.sessionToken.trim();
+    if (token.length < 4 || token.length > 128) {
+      return { ok: false, code: 'INVALID_MESSAGE', message: 'Token di sessione non valido.' };
+    }
+
+    if (params.visibility !== undefined && !isValidLobbyVisibility(params.visibility)) {
+      return { ok: false, code: 'INVALID_MESSAGE', message: 'Visibilità lobby non valida.' };
+    }
+
+    const hostName = sanitizeNickname(params.nickname);
+    let resolvedName: string;
+    if (params.lobbyName !== undefined) {
+      const check = validateLobbyName(params.lobbyName);
+      if (!check.ok) {
+        return { ok: false, code: check.code, message: check.message };
+      }
+      resolvedName = check.name;
+    } else {
+      resolvedName = buildDefaultLobbyName(hostName);
+    }
+
+    return {
+      ok: true,
+      roomCode: this.state.roomCode,
+      name: resolvedName,
+      visibility: params.visibility ?? 'private',
+      hostName,
+      createdAt: this.now(),
+    };
+  }
+
+  /**
+   * Returns current room metadata for synchronization with `LobbyDirectory`.
+   */
+  public getDirectoryMetadata(): RoomDirectoryMetadata | null {
+    if (!this.state.initialized || !this.state.roomCode) return null;
+    const humanCount = this.state.members.filter((m) => !m.isBot).length;
+    const botCount = this.state.members.filter((m) => m.isBot).length;
+    const host = this.state.hostId ? this.findMember(this.state.hostId) : undefined;
+    const firstHuman = this.state.members.find((m) => !m.isBot);
+    const hostName = host?.name ?? firstHuman?.name ?? this.state.members[0]?.name ?? 'Host';
+
+    return {
+      roomCode: this.state.roomCode,
+      name: this.state.lobbyName || buildDefaultLobbyName(hostName),
+      visibility: this.state.visibility,
+      status: this.state.status === 'PLAYING' ? 'in_game' : 'waiting',
+      humanCount,
+      botCount,
+      maxPlayers: MAX_PLAYERS,
+      hostName,
+      createdAt: this.state.createdAt || this.now(),
+    };
+  }
+
+  private getConnectedHumanCount(): number {
+    return this.state.members.filter((m) => !m.isBot && m.connected).length;
   }
 
   private createNotice(message: string, kind: RoomNotice['kind']): RoomNotice {
@@ -337,19 +466,40 @@ export class RoomController {
     return null;
   }
 
+  private armAbandonedCleanupIfNeeded(nowMs: number): void {
+    if (!this.state.initialized || this.getConnectedHumanCount() > 0) {
+      this.state.scheduledTask = null;
+      return;
+    }
+    if (this.state.scheduledTask?.kind === 'abandoned_cleanup') {
+      return;
+    }
+    this.state.scheduledTask = {
+      kind: 'abandoned_cleanup',
+      dueAtMs: nowMs + ABANDONED_ROOM_TIMEOUT_MS,
+      durationMs: ABANDONED_ROOM_TIMEOUT_MS,
+    };
+  }
+
   /**
    * Computes all active future deadlines for the current state and schedules the
    * minimum timestamp as the next Durable Object alarm.
    */
   private scheduleNextTask(): void {
-    const game = this.state.gameState;
-    if (this.state.status !== 'PLAYING' || !game || !this.hasAnyHumanMember()) {
+    const nowMs = this.now();
+    if (!this.state.initialized || !this.hasAnyHumanMember()) {
       this.state.scheduledTask = null;
       this.state.activeHumanTurn = null;
       return;
     }
 
-    const nowMs = this.now();
+    const game = this.state.gameState;
+    if (this.state.status !== 'PLAYING' || !game) {
+      this.state.activeHumanTurn = null;
+      this.armAbandonedCleanupIfNeeded(nowMs);
+      return;
+    }
+
     const candidates: ScheduledTask[] = [];
     let preservedHumanTurn: ActiveHumanTurn | null = null;
 
@@ -470,7 +620,7 @@ export class RoomController {
     this.state.activeHumanTurn = preservedHumanTurn;
 
     if (candidates.length === 0) {
-      this.state.scheduledTask = null;
+      this.armAbandonedCleanupIfNeeded(nowMs);
       return;
     }
 
@@ -510,6 +660,13 @@ export class RoomController {
         changed = true;
       }
     }
+    const prevTaskKind = this.state.scheduledTask?.kind ?? null;
+    if (changed || (this.state.initialized && this.getConnectedHumanCount() === 0 && !this.state.scheduledTask)) {
+      this.scheduleNextTask();
+      if ((this.state.scheduledTask?.kind ?? null) !== prevTaskKind) {
+        changed = true;
+      }
+    }
     return changed;
   }
 
@@ -517,6 +674,8 @@ export class RoomController {
     sessionToken: string;
     nickname: string;
     intent?: 'create' | 'join';
+    lobbyName?: string;
+    visibility?: LobbyVisibility;
   }): ControllerResult {
     const token = params.sessionToken.trim();
     if (token.length < 4 || token.length > 128) {
@@ -573,6 +732,10 @@ export class RoomController {
         this.state.hostId = existing.id;
       }
 
+      if (this.state.status === 'LOBBY' || this.state.scheduledTask?.kind === 'abandoned_cleanup') {
+        this.scheduleNextTask();
+      }
+
       return {
         broadcast: true,
         notices,
@@ -589,9 +752,23 @@ export class RoomController {
           `Stanza "${this.state.roomCode}" non trovata. Verifica il codice o crea una nuova lobby.`,
         );
       }
+
+      const prepared = this.prepareCreateMetadata(params);
+      if (!prepared.ok) {
+        return errorResult(prepared.code, prepared.message);
+      }
+
       this.state.initialized = true;
       this.state.status = 'LOBBY';
+      this.state.lobbyName = prepared.name;
+      this.state.visibility = prepared.visibility;
+      this.state.createdAt = prepared.createdAt;
       this.state.settings = cloneSettings(DEFAULT_LOBBY_SETTINGS);
+    } else if (params.intent === 'create') {
+      return errorResult(
+        'INVALID_STATE',
+        'Esiste già una stanza con questo codice. Riprova a creare la lobby.',
+      );
     }
 
     if (this.state.status !== 'LOBBY') {
@@ -622,6 +799,8 @@ export class RoomController {
       this.state.hostId = playerId;
     }
 
+    this.scheduleNextTask();
+
     notices.push(this.createNotice(`${nickname} è entrato nella stanza.`, 'info'));
     return {
       broadcast: true,
@@ -648,10 +827,12 @@ export class RoomController {
       notices.push(this.createNotice(`${member.name} si è disconnesso.`, 'warning'));
       if (this.state.gameState.phase === 'ROUND_SUMMARY') {
         this.tryAdvanceRoundIfReady(notices);
-      } else if (this.getCurrentActingPlayerId() === playerId) {
-        // Re-evaluate turn timer (preserve normal timer, or arm fallback / short grace timer)
+      } else if (this.getCurrentActingPlayerId() === playerId || this.getConnectedHumanCount() === 0) {
+        // Re-evaluate turn timer (preserve normal timer, or arm fallback / short grace / abandoned cleanup)
         this.scheduleNextTask();
       }
+    } else {
+      this.scheduleNextTask();
     }
 
     return { broadcast: true, notices };
@@ -687,6 +868,7 @@ export class RoomController {
         this.transferHostIfNeeded(notices);
       }
 
+      this.scheduleNextTask();
       return { broadcast: true, notices };
     }
 
@@ -1195,6 +1377,7 @@ export class RoomController {
       this.createNotice('Tutti tornati in lobby per una nuova partita!', 'info'),
     ];
     this.transferHostIfNeeded(notices);
+    this.scheduleNextTask();
 
     return { broadcast: true, notices };
   }
@@ -1271,14 +1454,33 @@ export class RoomController {
    */
   public handleAlarm(options: { allowEarlyMs?: number } = {}): ControllerResult {
     const task = this.state.scheduledTask;
-    const game = this.state.gameState;
-    if (!task || this.state.status !== 'PLAYING' || !game) {
+    if (!task || !this.state.initialized) {
       this.state.scheduledTask = null;
       return emptyResult();
     }
 
     const tolerance = options.allowEarlyMs ?? 0;
     if (this.now() + tolerance < task.dueAtMs) {
+      return emptyResult();
+    }
+
+    if (task.kind === 'abandoned_cleanup') {
+      this.state.scheduledTask = null;
+      if (this.getConnectedHumanCount() === 0) {
+        this.state = createEmptyRoomState(this.state.roomCode);
+        return {
+          broadcast: false,
+          notices: [],
+          shouldClearStorage: true,
+        };
+      }
+      this.scheduleNextTask();
+      return emptyResult();
+    }
+
+    const game = this.state.gameState;
+    if (this.state.status !== 'PLAYING' || !game) {
+      this.state.scheduledTask = null;
       return emptyResult();
     }
 
@@ -1422,6 +1624,8 @@ export class RoomController {
 
     return {
       roomCode: this.state.roomCode,
+      lobbyName: this.state.lobbyName,
+      visibility: this.state.visibility,
       status: this.state.status,
       hostId: this.state.hostId,
       yourPlayerId: playerId,

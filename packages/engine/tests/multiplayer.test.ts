@@ -1,15 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyAction,
+  buildDefaultLobbyName,
   createInitialState,
   generateRoomCode,
   getSuggestedAction,
   isValidRoomCode,
+  LOBBY_NAME_MAX_LENGTH,
+  normalizeLobbyName,
+  normalizeLobbyNameKey,
   normalizeRoomCode,
   replacePlayerWithBot,
   restoreBotToHuman,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
+  validateLobbyName,
 } from '../src/index.js';
 import type { Card, GameState } from '../src/index.js';
 
@@ -141,5 +146,29 @@ describe('multiplayer engine helpers', () => {
       running = applyAction(running, action!);
     }
     expect(running.phase).toBe('PLAYING_TRICK');
+  });
+
+  it('normalizes and validates lobby names (2-32 chars, collapsed spaces, case-insensitive key)', () => {
+    expect(normalizeLobbyName('  Tavolo   degli\tAmici\n ')).toBe('Tavolo degli Amici');
+    expect(normalizeLobbyNameKey('  TAVOLO   Degli Amici ')).toBe('tavolo degli amici');
+
+    const ok = validateLobbyName('  Serata   Carte  ');
+    expect(ok).toEqual({ ok: true, name: 'Serata Carte', key: 'serata carte' });
+
+    const tooShort = validateLobbyName('  A  ');
+    expect(tooShort.ok).toBe(false);
+    if (!tooShort.ok) {
+      expect(tooShort.code).toBe('INVALID_LOBBY_NAME');
+    }
+
+    const tooLong = validateLobbyName('x'.repeat(LOBBY_NAME_MAX_LENGTH + 1));
+    expect(tooLong.ok).toBe(false);
+    if (!tooLong.ok) {
+      expect(tooLong.code).toBe('INVALID_LOBBY_NAME');
+    }
+
+    expect(buildDefaultLobbyName('Mario')).toBe('Tavolo di Mario');
+    expect(buildDefaultLobbyName('   ')).toBe('Tavolo Scommessata');
+    expect(buildDefaultLobbyName('A'.repeat(40)).length).toBeLessThanOrEqual(LOBBY_NAME_MAX_LENGTH);
   });
 });

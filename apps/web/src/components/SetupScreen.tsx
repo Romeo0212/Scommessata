@@ -1,23 +1,39 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertCircle,
   BarChart3,
   BookOpen,
   Bot,
+  Globe,
+  KeyRound,
   Loader2,
+  Lock,
   LogIn,
   Play,
   PlusCircle,
+  RefreshCw,
+  Search,
   Users,
+  X,
 } from 'lucide-react';
 import {
+  buildDefaultLobbyName,
   isValidRoomCode,
+  LOBBY_NAME_MAX_LENGTH,
+  normalizeLobbyName,
+  normalizeLobbyNameKey,
   normalizeRoomCode,
   ROOM_CODE_LENGTH,
+  validateLobbyName,
   type BotDifficulty,
   type EndConditionMode,
+  type LobbyVisibility,
+  type PublicLobbyEntry,
+  type RoomErrorCode,
 } from '@scommessata/engine';
+import { useLobbyBrowser } from '../hooks/useLobbyBrowser';
+import { verifyPrivateLobbyCode } from '../online/lobbyApi';
 import { SuitIcon } from './SuitIcon';
 import {
   buildBotDifficulties,
@@ -27,6 +43,12 @@ import {
 
 export type SetupTab = 'offline' | 'create' | 'join';
 
+export interface CreateLobbySubmitPayload {
+  nickname: string;
+  lobbyName: string;
+  visibility: LobbyVisibility;
+}
+
 interface SetupScreenProps {
   initialPreferences: StoredMatchPreferences;
   initialTab?: SetupTab;
@@ -34,9 +56,10 @@ interface SetupScreenProps {
   inviteBanner?: boolean;
   onlineLoading?: boolean;
   onlineError?: string | null;
+  onlineErrorCode?: RoomErrorCode | null;
   onClearOnlineError?: () => void;
   onStart: (prefs: StoredMatchPreferences) => void;
-  onCreateLobby: (nickname: string) => void;
+  onCreateLobby: (payload: CreateLobbySubmitPayload) => void;
   onJoinLobby: (roomCode: string, nickname: string) => void;
   onOpenStats: () => void;
   onOpenRules: () => void;
@@ -126,6 +149,7 @@ export function SetupScreen({
   inviteBanner = false,
   onlineLoading = false,
   onlineError = null,
+  onlineErrorCode = null,
   onClearOnlineError,
   onStart,
   onCreateLobby,
@@ -148,9 +172,45 @@ export function SetupScreen({
       botDifficulties: list,
     };
   });
+
+  // Create Lobby form state
+  const [lobbyNameInput, setLobbyNameInput] = useState(() =>
+    buildDefaultLobbyName(initialPreferences.nickname || 'Ospite'),
+  );
+  const [hasCustomLobbyName, setHasCustomLobbyName] = useState(false);
+  const [lobbyVisibility, setLobbyVisibility] = useState<LobbyVisibility>('public');
+  const [lobbyNameError, setLobbyNameError] = useState<string | null>(null);
+
+  // Join / Lobby Browser state
   const [roomCodeInput, setRoomCodeInput] = useState(() => normalizeRoomCode(initialRoomCode));
   const [localError, setLocalError] = useState<string | null>(null);
+  const [lobbySearchQuery, setLobbySearchQuery] = useState('');
+  const [selectedPrivateLobbyId, setSelectedPrivateLobbyId] = useState<string | null>(null);
+  const [privateCodeInput, setPrivateCodeInput] = useState('');
+  const [privateCodeError, setPrivateCodeError] = useState<string | null>(null);
+  const [verifyingPrivateCode, setVerifyingPrivateCode] = useState(false);
+  const [browserStatusAnnouncement, setBrowserStatusAnnouncement] = useState('');
+
   const tabRefs = useRef<Partial<Record<SetupTab, HTMLButtonElement | null>>>({});
+  const privateCodeInputRef = useRef<HTMLInputElement | null>(null);
+  const manualRefreshPendingRef = useRef(false);
+
+  const lobbyBrowser = useLobbyBrowser({ enabled: tab === 'join' });
+
+  useEffect(() => {
+    if (!manualRefreshPendingRef.current || lobbyBrowser.isRefreshing) return;
+    manualRefreshPendingRef.current = false;
+    if (lobbyBrowser.error) {
+      setBrowserStatusAnnouncement(lobbyBrowser.error);
+    } else {
+      const count = lobbyBrowser.lobbies.length;
+      setBrowserStatusAnnouncement(
+        count === 1
+          ? 'Elenco aggiornato: 1 lobby attiva.'
+          : `Elenco aggiornato: ${count} lobby attive.`,
+      );
+    }
+  }, [lobbyBrowser.isRefreshing, lobbyBrowser.error, lobbyBrowser.lobbies.length]);
 
   useEffect(() => {
     setTab(initialTab);
@@ -162,6 +222,28 @@ export function SetupScreen({
     }
   }, [initialRoomCode]);
 
+  // Focus inline private code input when expanding a private lobby row
+  useEffect(() => {
+    if (selectedPrivateLobbyId) {
+      privateCodeInputRef.current?.focus();
+    }
+  }, [selectedPrivateLobbyId]);
+
+  // Collapse private code panel if that lobby disappeared or started playing
+  useEffect(() => {
+    if (!selectedPrivateLobbyId) return;
+    const current = lobbyBrowser.lobbies.find((l) => l.id === selectedPrivateLobbyId);
+    if (
+      !current ||
+      current.status !== 'waiting' ||
+      current.humanCount + current.botCount >= current.maxPlayers
+    ) {
+      setSelectedPrivateLobbyId(null);
+      setPrivateCodeInput('');
+      setPrivateCodeError(null);
+    }
+  }, [lobbyBrowser.lobbies, selectedPrivateLobbyId]);
+
   const botCount = Math.max(1, prefs.playerCount - 1);
   const botPreset: BotDifficultyPreset = prefs.botPreset ?? prefs.botDifficulty;
   const botDifficulties: BotDifficulty[] =
@@ -172,11 +254,39 @@ export function SetupScreen({
   const activeEndMode =
     END_MODE_OPTIONS.find((m) => m.value === prefs.endMode) ?? END_MODE_OPTIONS[0];
 
-  const displayError = localError ?? onlineError;
+  const isServerLobbyNameError =
+    onlineErrorCode === 'LOBBY_NAME_TAKEN' || onlineErrorCode === 'INVALID_LOBBY_NAME';
+  const activeLobbyNameError =
+    lobbyNameError ?? (isServerLobbyNameError ? onlineError : null);
+  const otherCreateError = isServerLobbyNameError ? localError : (localError ?? onlineError);
+  const displayJoinError = localError ?? onlineError;
+
+  const filteredLobbies = useMemo(() => {
+    const queryKey = normalizeLobbyNameKey(lobbySearchQuery);
+    if (!queryKey) return lobbyBrowser.lobbies;
+    return lobbyBrowser.lobbies.filter((entry) =>
+      normalizeLobbyNameKey(entry.name).includes(queryKey),
+    );
+  }, [lobbyBrowser.lobbies, lobbySearchQuery]);
+
+  const handleNicknameChange = (nextNickname: string) => {
+    setPrefs((p) => ({ ...p, nickname: nextNickname }));
+    if (!hasCustomLobbyName) {
+      setLobbyNameInput(buildDefaultLobbyName(nextNickname || 'Ospite'));
+      setLobbyNameError(null);
+      if (isServerLobbyNameError) {
+        onClearOnlineError?.();
+      }
+    }
+  };
 
   const switchTab = (next: SetupTab) => {
     setTab(next);
     setLocalError(null);
+    setLobbyNameError(null);
+    setSelectedPrivateLobbyId(null);
+    setPrivateCodeInput('');
+    setPrivateCodeError(null);
     onClearOnlineError?.();
   };
 
@@ -259,7 +369,20 @@ export function SetupScreen({
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError(null);
-    onCreateLobby(prefs.nickname.trim() || 'Ospite');
+    setLobbyNameError(null);
+
+    const check = validateLobbyName(lobbyNameInput);
+    if (!check.ok) {
+      setLobbyNameError(check.message);
+      return;
+    }
+
+    onClearOnlineError?.();
+    onCreateLobby({
+      nickname: prefs.nickname.trim() || 'Ospite',
+      lobbyName: check.name,
+      visibility: lobbyVisibility,
+    });
   };
 
   const handleJoinSubmit = (e: React.FormEvent) => {
@@ -273,6 +396,62 @@ export function SetupScreen({
     }
     setLocalError(null);
     onJoinLobby(normalized, prefs.nickname.trim() || 'Ospite');
+  };
+
+  const handleJoinPublicLobby = (entry: PublicLobbyEntry) => {
+    if (!entry.roomCode || entry.status !== 'waiting') return;
+    setLocalError(null);
+    onClearOnlineError?.();
+    onJoinLobby(entry.roomCode, prefs.nickname.trim() || 'Ospite');
+  };
+
+  const handleTogglePrivateLobby = (lobbyId: string) => {
+    if (selectedPrivateLobbyId === lobbyId) {
+      setSelectedPrivateLobbyId(null);
+      setPrivateCodeInput('');
+      setPrivateCodeError(null);
+      return;
+    }
+    setSelectedPrivateLobbyId(lobbyId);
+    setPrivateCodeInput('');
+    setPrivateCodeError(null);
+    setLocalError(null);
+    onClearOnlineError?.();
+  };
+
+  const handlePrivateCodeSubmit = async (e: React.FormEvent, entry: PublicLobbyEntry) => {
+    e.preventDefault();
+    const normalized = normalizeRoomCode(privateCodeInput);
+    if (!isValidRoomCode(normalized)) {
+      setPrivateCodeError(
+        `Inserisci un codice stanza valido di ${ROOM_CODE_LENGTH} caratteri.`,
+      );
+      return;
+    }
+
+    setVerifyingPrivateCode(true);
+    setPrivateCodeError(null);
+    try {
+      const res = await verifyPrivateLobbyCode(entry.id, normalized);
+      if (res.ok) {
+        setSelectedPrivateLobbyId(null);
+        setPrivateCodeInput('');
+        onJoinLobby(res.roomCode, prefs.nickname.trim() || 'Ospite');
+      } else {
+        setPrivateCodeError(res.message);
+        if (res.code === 'ROOM_NOT_FOUND' || res.code === 'GAME_ALREADY_STARTED') {
+          lobbyBrowser.refresh();
+        }
+      }
+    } finally {
+      setVerifyingPrivateCode(false);
+    }
+  };
+
+  const handleManualRefresh = () => {
+    manualRefreshPendingRef.current = true;
+    setBrowserStatusAnnouncement('Aggiornamento elenco lobby in corso.');
+    lobbyBrowser.refresh();
   };
 
   return (
@@ -305,7 +484,7 @@ export function SetupScreen({
             <span className="h-px flex-1 bg-gradient-to-l from-transparent to-amber-300/50" />
           </div>
           <p className="text-[10px] sm:text-xs font-medium text-amber-100/80 tracking-normal sm:tracking-wide leading-tight">
-            Mazzo italiano da 40 carte · Offline vs Bot o Lobby Private con Amici
+            Mazzo italiano da 40 carte · Offline vs Bot o Lobby Pubbliche e Private
           </p>
         </header>
 
@@ -411,7 +590,7 @@ export function SetupScreen({
                         autoComplete="nickname"
                         maxLength={20}
                         value={prefs.nickname}
-                        onChange={(e) => setPrefs((p) => ({ ...p, nickname: e.target.value }))}
+                        onChange={(e) => handleNicknameChange(e.target.value)}
                         placeholder="Il tuo nome al tavolo"
                         className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3 py-1 sm:py-2 text-xs sm:text-sm font-semibold text-amber-50 placeholder:text-amber-100/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus:border-amber-300/70 transition shadow-inner"
                       />
@@ -652,42 +831,150 @@ export function SetupScreen({
               </form>
             )}
 
-            {/* Tab 2: Create Private Lobby */}
+            {/* Tab 2: Create Lobby (Public or Private) */}
             {tab === 'create' && (
               <form
                 onSubmit={handleCreateSubmit}
-                className="flex-1 flex flex-col justify-between gap-4"
+                className="flex-1 flex flex-col justify-between gap-3 sm:gap-4"
               >
-                <div className="space-y-3.5">
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="create-nickname"
-                      className="block text-[11px] font-bold uppercase tracking-wider text-amber-200/85"
-                    >
-                      Nickname
-                    </label>
-                    <input
-                      id="create-nickname"
-                      type="text"
-                      autoComplete="nickname"
-                      maxLength={20}
-                      value={prefs.nickname}
-                      onChange={(e) => setPrefs((p) => ({ ...p, nickname: e.target.value }))}
-                      placeholder="Il tuo nome al tavolo"
-                      className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3.5 py-2.5 text-sm font-semibold text-amber-50 placeholder:text-amber-100/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus:border-amber-300/70 transition shadow-inner"
-                    />
+                <div className="space-y-2.5 sm:space-y-3">
+                  {/* Row 1: Nickname + Lobby Name */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-4">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="create-nickname"
+                        className="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/85"
+                      >
+                        Nickname
+                      </label>
+                      <input
+                        id="create-nickname"
+                        type="text"
+                        autoComplete="nickname"
+                        maxLength={20}
+                        value={prefs.nickname}
+                        onChange={(e) => handleNicknameChange(e.target.value)}
+                        placeholder="Il tuo nome al tavolo"
+                        className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3 py-2 text-xs sm:text-sm font-semibold text-amber-50 placeholder:text-amber-100/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus:border-amber-300/70 transition shadow-inner"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="create-lobby-name"
+                          className="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/85"
+                        >
+                          Nome lobby
+                        </label>
+                        <span
+                          aria-hidden="true"
+                          className="text-[10px] font-semibold text-amber-100/65 tabular-nums"
+                        >
+                          {normalizeLobbyName(lobbyNameInput).length}/{LOBBY_NAME_MAX_LENGTH}
+                        </span>
+                      </div>
+                      <input
+                        id="create-lobby-name"
+                        type="text"
+                        maxLength={LOBBY_NAME_MAX_LENGTH}
+                        aria-invalid={Boolean(activeLobbyNameError)}
+                        aria-describedby={
+                          activeLobbyNameError ? 'create-lobby-name-error' : undefined
+                        }
+                        value={lobbyNameInput}
+                        onChange={(e) => {
+                          setHasCustomLobbyName(true);
+                          setLobbyNameInput(e.target.value);
+                          setLobbyNameError(null);
+                          if (isServerLobbyNameError) {
+                            onClearOnlineError?.();
+                          }
+                        }}
+                        placeholder="Es. Tavolo degli Amici"
+                        className={`w-full rounded-xl bg-black/30 border px-3 py-2 text-xs sm:text-sm font-semibold text-amber-50 placeholder:text-amber-100/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 transition shadow-inner ${
+                          activeLobbyNameError
+                            ? 'border-rose-400/70 focus:border-rose-400'
+                            : 'border-amber-200/20 focus:border-amber-300/70'
+                        }`}
+                      />
+                      {activeLobbyNameError && (
+                        <p
+                          id="create-lobby-name-error"
+                          role="alert"
+                          className="flex items-start gap-1.5 text-[11px] font-semibold text-rose-200 leading-snug pt-0.5"
+                        >
+                          <AlertCircle
+                            aria-hidden="true"
+                            className="w-3.5 h-3.5 shrink-0 mt-0.5 text-rose-300"
+                          />
+                          <span>{activeLobbyNameError}</span>
+                        </p>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="rounded-2xl bg-black/25 border border-amber-200/12 p-3.5 space-y-1.5 text-xs text-amber-100/85 leading-relaxed">
+                  {/* Row 2: Visibility Selector (Pubblica / Privata) */}
+                  <div className="space-y-1.5">
+                    <span
+                      id="create-visibility-label"
+                      className="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/85"
+                    >
+                      Visibilità
+                    </span>
+                    <div
+                      role="group"
+                      aria-labelledby="create-visibility-label"
+                      aria-describedby="create-visibility-hint"
+                      className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-black/30 border border-amber-100/12"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={lobbyVisibility === 'public'}
+                        onClick={() => setLobbyVisibility('public')}
+                        className={`flex items-center justify-center gap-1.5 py-1.5 sm:py-2 px-2 rounded-lg text-xs font-bold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                          lobbyVisibility === 'public'
+                            ? 'bg-emerald-700/90 text-amber-50 border border-amber-300/40 shadow'
+                            : 'text-amber-100/80 hover:text-amber-50 hover:bg-white/5'
+                        }`}
+                      >
+                        <Globe aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                        <span>Pubblica</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={lobbyVisibility === 'private'}
+                        onClick={() => setLobbyVisibility('private')}
+                        className={`flex items-center justify-center gap-1.5 py-1.5 sm:py-2 px-2 rounded-lg text-xs font-bold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                          lobbyVisibility === 'private'
+                            ? 'bg-gradient-to-b from-amber-300/95 to-amber-500/90 text-amber-950 shadow'
+                            : 'text-amber-100/80 hover:text-amber-50 hover:bg-white/5'
+                        }`}
+                      >
+                        <Lock aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                        <span>Privata</span>
+                      </button>
+                    </div>
+                    <p
+                      id="create-visibility-hint"
+                      className="text-[11px] text-amber-100/80 leading-snug px-0.5"
+                    >
+                      {lobbyVisibility === 'public'
+                        ? 'Pubblica: ingresso libero dalla lista lobby; puoi comunque condividere codice o link.'
+                        : 'Privata: visibile in lista come protetta, ingresso solo tramite codice stanza o link d’invito.'}
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl bg-black/25 border border-amber-200/12 p-3 space-y-1 text-[11px] sm:text-xs text-amber-100/85 leading-relaxed">
                     <p className="font-bold text-amber-200">
-                      Diventi l&apos;Host di una stanza privata fino a 8 giocatori
+                      Diventi l&apos;Host di un tavolo fino a 8 giocatori
                     </p>
                     <p className="text-amber-100/80">
-                      Nella sala d&apos;attesa potrai condividere codice o link invito, aggiungere bot con difficoltà personalizzabile singolarmente e configurare vite, modalità, timer per turno e pausa fine mano.
+                      Nella sala d&apos;attesa potrai aggiungere bot con difficoltà singola, configurare vite, modalità, timer turno e pausa fine mano.
                     </p>
                   </div>
 
-                  {displayError && (
+                  {otherCreateError && (
                     <div
                       role="alert"
                       className="flex items-start gap-2 rounded-xl bg-rose-950/60 border border-rose-400/40 px-3 py-2 text-xs text-rose-200"
@@ -696,7 +983,7 @@ export function SetupScreen({
                         aria-hidden="true"
                         className="w-4 h-4 shrink-0 mt-0.5 text-rose-300"
                       />
-                      <span>{displayError}</span>
+                      <span>{otherCreateError}</span>
                     </div>
                   )}
                 </div>
@@ -709,40 +996,44 @@ export function SetupScreen({
                   {onlineLoading ? (
                     <>
                       <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin" />
-                      Creazione stanza…
+                      Creazione lobby…
                     </>
                   ) : (
                     <>
                       <PlusCircle aria-hidden="true" className="w-4 h-4" />
-                      Crea Stanza Privata
+                      {lobbyVisibility === 'public'
+                        ? 'Crea Lobby Pubblica'
+                        : 'Crea Lobby Privata'}
                     </>
                   )}
                 </button>
               </form>
             )}
 
-            {/* Tab 3: Join Private Lobby */}
+            {/* Tab 3: Join Lobby (Direct Code + Active Lobbies Browser) */}
             {tab === 'join' && (
-              <form
-                onSubmit={handleJoinSubmit}
-                className="flex-1 flex flex-col justify-between gap-4"
-              >
-                <div className="space-y-3.5">
-                  {inviteBanner && roomCodeInput && (
-                    <div className="rounded-xl bg-emerald-900/45 border border-emerald-400/35 px-3.5 py-2 text-xs font-semibold text-emerald-100 text-center">
-                      Sei stato invitato nella stanza{' '}
-                      <span className="font-mono font-black tracking-widest text-amber-300">
-                        {roomCodeInput}
-                      </span>
-                      : inserisci il nickname per entrare!
-                    </div>
-                  )}
+              <div className="flex-1 flex flex-col gap-2.5 sm:gap-3 min-h-0">
+                <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+                  {browserStatusAnnouncement}
+                </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div className="space-y-1.5">
+                {inviteBanner && roomCodeInput && (
+                  <div className="rounded-xl bg-emerald-900/45 border border-emerald-400/35 px-3 py-1.5 text-xs font-semibold text-emerald-100 text-center">
+                    Invito per la stanza{' '}
+                    <span className="font-mono font-black tracking-widest text-amber-300">
+                      {roomCodeInput}
+                    </span>
+                    : inserisci il nickname e premi Entra!
+                  </div>
+                )}
+
+                {/* Direct Nickname + Room Code Quick Entry */}
+                <form onSubmit={handleJoinSubmit} className="space-y-1.5 shrink-0">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-2.5">
+                    <div className="sm:col-span-5 space-y-1">
                       <label
                         htmlFor="join-nickname"
-                        className="block text-[11px] font-bold uppercase tracking-wider text-amber-200/85"
+                        className="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/85"
                       >
                         Nickname
                       </label>
@@ -752,84 +1043,438 @@ export function SetupScreen({
                         autoComplete="nickname"
                         maxLength={20}
                         value={prefs.nickname}
-                        onChange={(e) => setPrefs((p) => ({ ...p, nickname: e.target.value }))}
+                        onChange={(e) => handleNicknameChange(e.target.value)}
                         placeholder="Il tuo nome al tavolo"
-                        className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3.5 py-2.5 text-sm font-semibold text-amber-50 placeholder:text-amber-100/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus:border-amber-300/70 transition shadow-inner"
+                        className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold text-amber-50 placeholder:text-amber-100/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus:border-amber-300/70 transition shadow-inner"
                       />
                     </div>
 
-                    <div className="space-y-1.5">
+                    <div className="sm:col-span-7 space-y-1">
                       <label
                         htmlFor="room-code"
-                        className="block text-[11px] font-bold uppercase tracking-wider text-amber-200/85"
+                        className="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/85"
                       >
-                        Codice Stanza
+                        Codice stanza diretto
                       </label>
-                      <input
-                        id="room-code"
-                        type="text"
-                        maxLength={8}
-                        autoCapitalize="characters"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        aria-invalid={Boolean(displayError)}
-                        aria-describedby={
-                          displayError ? 'join-room-error join-room-hint' : 'join-room-hint'
-                        }
-                        value={roomCodeInput}
-                        onChange={(e) => {
-                          setRoomCodeInput(
-                            normalizeRoomCode(e.target.value).slice(0, ROOM_CODE_LENGTH),
-                          );
-                          setLocalError(null);
-                          onClearOnlineError?.();
-                        }}
-                        placeholder="Es. K7M9P"
-                        className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3.5 py-2.5 text-sm font-mono font-black tracking-[0.26em] uppercase text-amber-300 placeholder:text-amber-100/60 placeholder:tracking-normal placeholder:font-sans placeholder:font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus:border-amber-300/70 transition shadow-inner"
-                      />
+                      <div className="flex items-stretch gap-1.5">
+                        <input
+                          id="room-code"
+                          type="text"
+                          maxLength={8}
+                          autoCapitalize="characters"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          aria-invalid={Boolean(displayJoinError)}
+                          aria-describedby={displayJoinError ? 'join-room-error' : undefined}
+                          value={roomCodeInput}
+                          onChange={(e) => {
+                            setRoomCodeInput(
+                              normalizeRoomCode(e.target.value).slice(0, ROOM_CODE_LENGTH),
+                            );
+                            setLocalError(null);
+                            onClearOnlineError?.();
+                          }}
+                          placeholder="Es. K7M9P"
+                          className="flex-1 min-w-0 rounded-xl bg-black/30 border border-amber-200/20 px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-mono font-black tracking-[0.22em] uppercase text-amber-300 placeholder:text-amber-100/60 placeholder:tracking-normal placeholder:font-sans placeholder:font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus:border-amber-300/70 transition shadow-inner"
+                        />
+                        <button
+                          type="submit"
+                          disabled={onlineLoading}
+                          className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 disabled:opacity-65 text-amber-950 font-extrabold text-xs sm:text-sm shadow transition cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                        >
+                          {onlineLoading ? (
+                            <Loader2 aria-hidden="true" className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <LogIn aria-hidden="true" className="w-3.5 h-3.5" />
+                          )}
+                          <span>Entra</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
 
-                  <div
-                    id="join-room-hint"
-                    className="rounded-2xl bg-black/25 border border-amber-200/12 p-3 text-xs text-amber-100/80 leading-relaxed"
-                  >
-                    Inserisci il codice da 5 caratteri condiviso dall&apos;host oppure apri direttamente il link d&apos;invito.
-                  </div>
-
-                  {displayError && (
+                  {displayJoinError && (
                     <div
                       id="join-room-error"
                       role="alert"
-                      className="flex items-start gap-2 rounded-xl bg-rose-950/60 border border-rose-400/40 px-3 py-2 text-xs text-rose-200"
+                      className="flex items-start gap-2 rounded-xl bg-rose-950/60 border border-rose-400/40 px-3 py-1.5 text-xs text-rose-200"
                     >
                       <AlertCircle
                         aria-hidden="true"
                         className="w-4 h-4 shrink-0 mt-0.5 text-rose-300"
                       />
-                      <span>{displayError}</span>
+                      <span>{displayJoinError}</span>
                     </div>
                   )}
-                </div>
+                </form>
 
-                <button
-                  type="submit"
-                  disabled={onlineLoading}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 disabled:opacity-65 text-amber-950 font-extrabold text-sm sm:text-base shadow-[0_8px_24px_rgba(217,154,36,0.34),inset_0_1px_0_rgba(255,250,220,0.65)] transition cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e1e18]"
+                {/* Active Lobbies Browser */}
+                <section
+                  aria-labelledby="lobby-browser-heading"
+                  className="flex-1 flex flex-col gap-2 pt-2 border-t border-amber-200/12 min-h-0"
                 >
-                  {onlineLoading ? (
-                    <>
-                      <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin" />
-                      Ingresso in corso…
-                    </>
-                  ) : (
-                    <>
-                      <LogIn aria-hidden="true" className="w-4 h-4" />
-                      Entra nella Stanza
-                    </>
+                  {/* Toolbar: Heading + Search + Refresh */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5">
+                      <h2
+                        id="lobby-browser-heading"
+                        className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/85"
+                      >
+                        Lobby attive
+                      </h2>
+                      <span
+                        aria-label={`${lobbyBrowser.lobbies.length} lobby attive`}
+                        className="px-1.5 py-0.5 rounded-md bg-black/35 border border-amber-200/18 text-[10px] font-bold text-amber-200 tabular-nums leading-none"
+                      >
+                        {lobbyBrowser.lobbies.length}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-1 sm:flex-initial justify-end min-w-0">
+                      <div className="relative flex-1 sm:flex-initial sm:w-44 min-w-[120px]">
+                        <Search
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-amber-200/65"
+                        />
+                        <input
+                          id="lobby-search"
+                          type="text"
+                          value={lobbySearchQuery}
+                          onChange={(e) => setLobbySearchQuery(e.target.value)}
+                          aria-label="Cerca lobby per nome"
+                          placeholder="Cerca per nome…"
+                          className="w-full rounded-lg bg-black/30 border border-amber-200/18 pl-7 pr-6 py-1 text-xs font-medium text-amber-50 placeholder:text-amber-100/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus:border-amber-300/60 transition"
+                        />
+                        {lobbySearchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setLobbySearchQuery('')}
+                            aria-label="Azzera ricerca lobby"
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-amber-200/75 hover:text-amber-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                          >
+                            <X aria-hidden="true" className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleManualRefresh}
+                        disabled={lobbyBrowser.isRefreshing}
+                        aria-label="Aggiorna elenco lobby"
+                        className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/30 hover:bg-white/10 disabled:opacity-65 border border-amber-200/18 text-[11px] font-bold text-amber-100 transition cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                      >
+                        <RefreshCw
+                          aria-hidden="true"
+                          className={`w-3 h-3 text-amber-300 ${lobbyBrowser.isRefreshing ? 'animate-spin' : ''}`}
+                        />
+                        <span className="hidden min-[380px]:inline">Aggiorna</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {lobbyBrowser.error && lobbyBrowser.lobbies.length > 0 && (
+                    <div
+                      role="alert"
+                      className="flex items-center justify-between gap-2 rounded-lg bg-rose-950/50 border border-rose-400/35 px-2.5 py-1 text-[11px] text-rose-200 shrink-0"
+                    >
+                      <span className="truncate">{lobbyBrowser.error}</span>
+                      <button
+                        type="button"
+                        onClick={handleManualRefresh}
+                        className="shrink-0 font-bold underline hover:text-white cursor-pointer"
+                      >
+                        Riprova
+                      </button>
+                    </div>
                   )}
-                </button>
-              </form>
+
+                  {/* Controlled-Scroll Lobby List */}
+                  <div className="max-h-[196px] sm:max-h-[214px] overflow-y-auto parlor-scrollbar pr-0.5">
+                    {lobbyBrowser.isLoading && !lobbyBrowser.hasLoadedOnce ? (
+                      <div
+                        role="status"
+                        className="flex items-center justify-center gap-2 py-8 rounded-xl bg-black/20 border border-amber-200/10 text-xs font-medium text-amber-100/80"
+                      >
+                        <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin text-amber-300" />
+                        <span>Caricamento lobby attive…</span>
+                      </div>
+                    ) : lobbyBrowser.error && lobbyBrowser.lobbies.length === 0 ? (
+                      <div
+                        role="alert"
+                        className="flex flex-col items-center justify-center gap-2 py-6 px-3 rounded-xl bg-rose-950/35 border border-rose-400/30 text-center"
+                      >
+                        <p className="text-xs text-rose-200">{lobbyBrowser.error}</p>
+                        <button
+                          type="button"
+                          onClick={handleManualRefresh}
+                          className="px-3 py-1 rounded-lg bg-black/35 hover:bg-white/10 border border-rose-300/35 text-xs font-bold text-rose-100 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                        >
+                          Riprova
+                        </button>
+                      </div>
+                    ) : lobbyBrowser.lobbies.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center gap-1 py-7 px-3 rounded-xl bg-black/20 border border-amber-200/10 text-center">
+                        <p className="text-xs font-semibold text-amber-100/85">
+                          Nessuna lobby attiva al momento.
+                        </p>
+                        <p className="text-[11px] text-amber-100/65">
+                          Creane una dalla scheda{' '}
+                          <button
+                            type="button"
+                            onClick={() => switchTab('create')}
+                            className="font-bold text-amber-300 underline hover:text-amber-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded"
+                          >
+                            Crea Lobby
+                          </button>{' '}
+                          o usa un codice diretto.
+                        </p>
+                      </div>
+                    ) : filteredLobbies.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center gap-1.5 py-6 px-3 rounded-xl bg-black/20 border border-amber-200/10 text-center">
+                        <p className="text-xs text-amber-100/80">
+                          Nessuna lobby trovata per &laquo;{lobbySearchQuery.trim()}&raquo;.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setLobbySearchQuery('')}
+                          className="text-[11px] font-bold text-amber-300 underline hover:text-amber-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded"
+                        >
+                          Mostra tutte le lobby
+                        </button>
+                      </div>
+                    ) : (
+                      <ul
+                        aria-label="Elenco lobby attive"
+                        className="space-y-1.5 list-none p-0 m-0"
+                      >
+                        {filteredLobbies.map((entry) => {
+                          const totalPlayers = entry.humanCount + entry.botCount;
+                          const isInGame = entry.status === 'in_game';
+                          const isFull = !isInGame && totalPlayers >= entry.maxPlayers;
+                          const isPrivate = entry.visibility === 'private';
+                          const isPrivateExpanded =
+                            isPrivate &&
+                            !isInGame &&
+                            !isFull &&
+                            selectedPrivateLobbyId === entry.id;
+
+                          return (
+                            <li
+                              key={entry.id}
+                              className={`rounded-xl border px-2.5 py-2 transition ${
+                                isInGame
+                                  ? 'bg-black/20 border-amber-100/10 opacity-80'
+                                  : isPrivateExpanded
+                                    ? 'bg-black/38 border-amber-300/45'
+                                    : 'bg-black/28 border-amber-200/15 hover:border-amber-300/30'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span
+                                      className="text-xs sm:text-[13px] font-bold text-amber-50 truncate"
+                                      title={entry.name}
+                                    >
+                                      {entry.name}
+                                    </span>
+                                    <span
+                                      className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold leading-none ${
+                                        isPrivate
+                                          ? 'bg-amber-400/15 border-amber-300/35 text-amber-200'
+                                          : 'bg-emerald-500/16 border-emerald-400/35 text-emerald-200'
+                                      }`}
+                                    >
+                                      {isPrivate ? (
+                                        <Lock aria-hidden="true" className="w-2.5 h-2.5 shrink-0" />
+                                      ) : (
+                                        <Globe aria-hidden="true" className="w-2.5 h-2.5 shrink-0" />
+                                      )}
+                                      <span>{isPrivate ? 'Privata' : 'Pubblica'}</span>
+                                    </span>
+                                  </div>
+
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-amber-100/80 leading-tight">
+                                    <span
+                                      className={`inline-flex items-center gap-1 font-semibold ${
+                                        isInGame ? 'text-amber-300/90' : 'text-emerald-300'
+                                      }`}
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className={`w-1.5 h-1.5 rounded-full ${
+                                          isInGame ? 'bg-amber-400' : 'bg-emerald-400'
+                                        }`}
+                                      />
+                                      {isInGame ? 'In corso' : 'In attesa'}
+                                    </span>
+
+                                    <span className="tabular-nums font-bold text-amber-100/90">
+                                      {totalPlayers}/{entry.maxPlayers}
+                                    </span>
+
+                                    {entry.botCount > 0 && (
+                                      <span className="inline-flex items-center gap-0.5 text-amber-100/75">
+                                        <Bot
+                                          aria-hidden="true"
+                                          className="w-3 h-3 text-emerald-300/85"
+                                        />
+                                        {entry.botCount} bot
+                                      </span>
+                                    )}
+
+                                    <span className="hidden min-[420px]:inline text-amber-100/65 truncate max-w-[130px]">
+                                      Host: {entry.hostName}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="shrink-0">
+                                  {isInGame ? (
+                                    <button
+                                      type="button"
+                                      disabled
+                                      aria-label={`${entry.name}: partita in corso`}
+                                      className="px-2.5 py-1.5 rounded-lg bg-black/35 border border-white/10 text-[11px] font-bold text-amber-100/55 cursor-not-allowed"
+                                    >
+                                      In corso
+                                    </button>
+                                  ) : isFull ? (
+                                    <button
+                                      type="button"
+                                      disabled
+                                      aria-label={`${entry.name}: lobby piena`}
+                                      className="px-2.5 py-1.5 rounded-lg bg-black/35 border border-white/10 text-[11px] font-bold text-amber-100/55 cursor-not-allowed"
+                                    >
+                                      Piena
+                                    </button>
+                                  ) : !isPrivate ? (
+                                    <button
+                                      type="button"
+                                      disabled={onlineLoading}
+                                      onClick={() => handleJoinPublicLobby(entry)}
+                                      aria-label={`Entra nella lobby pubblica ${entry.name}`}
+                                      className="px-3 py-1.5 rounded-lg bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 disabled:opacity-60 text-amber-950 text-[11px] font-extrabold shadow transition cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                                    >
+                                      Entra
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={onlineLoading}
+                                      aria-expanded={isPrivateExpanded}
+                                      aria-controls={`private-lobby-form-${entry.id}`}
+                                      aria-label={
+                                        isPrivateExpanded
+                                          ? `Chiudi richiesta codice per ${entry.name}`
+                                          : `Inserisci codice per la lobby privata ${entry.name}`
+                                      }
+                                      onClick={() => handleTogglePrivateLobby(entry.id)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-400/18 hover:bg-amber-400/28 border border-amber-300/45 text-amber-100 text-[11px] font-bold transition cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                                    >
+                                      <KeyRound
+                                        aria-hidden="true"
+                                        className="w-3 h-3 text-amber-300"
+                                      />
+                                      <span>{isPrivateExpanded ? 'Chiudi' : 'Entra'}</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Inline Private Lobby Code Prompt */}
+                              {isPrivateExpanded && (
+                                <form
+                                  id={`private-lobby-form-${entry.id}`}
+                                  onSubmit={(e) => void handlePrivateCodeSubmit(e, entry)}
+                                  className="mt-2 pt-2 border-t border-amber-200/15 space-y-1.5"
+                                >
+                                  <label
+                                    htmlFor={`private-code-input-${entry.id}`}
+                                    className="block text-[11px] font-semibold text-amber-200/90"
+                                  >
+                                    Inserisci il codice stanza per &laquo;{entry.name}&raquo;
+                                  </label>
+                                  <div className="flex items-stretch gap-1.5">
+                                    <input
+                                      ref={privateCodeInputRef}
+                                      id={`private-code-input-${entry.id}`}
+                                      type="text"
+                                      maxLength={8}
+                                      autoCapitalize="characters"
+                                      autoCorrect="off"
+                                      spellCheck={false}
+                                      aria-invalid={Boolean(privateCodeError)}
+                                      aria-describedby={
+                                        privateCodeError
+                                          ? `private-code-error-${entry.id}`
+                                          : undefined
+                                      }
+                                      value={privateCodeInput}
+                                      onChange={(e) => {
+                                        setPrivateCodeInput(
+                                          normalizeRoomCode(e.target.value).slice(
+                                            0,
+                                            ROOM_CODE_LENGTH,
+                                          ),
+                                        );
+                                        setPrivateCodeError(null);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Escape') {
+                                          e.preventDefault();
+                                          handleTogglePrivateLobby(entry.id);
+                                        }
+                                      }}
+                                      placeholder="Codice (es. K7M9P)"
+                                      className="flex-1 min-w-0 rounded-lg bg-black/35 border border-amber-200/25 px-2.5 py-1.5 text-xs font-mono font-black tracking-[0.22em] uppercase text-amber-300 placeholder:text-amber-100/55 placeholder:tracking-normal placeholder:font-sans placeholder:font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                                    />
+                                    <button
+                                      type="submit"
+                                      disabled={verifyingPrivateCode || onlineLoading}
+                                      className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 disabled:opacity-65 text-amber-950 text-[11px] font-extrabold shadow transition cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                                    >
+                                      {verifyingPrivateCode ? (
+                                        <Loader2
+                                          aria-hidden="true"
+                                          className="w-3 h-3 animate-spin"
+                                        />
+                                      ) : null}
+                                      <span>Conferma</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTogglePrivateLobby(entry.id)}
+                                      aria-label="Annulla inserimento codice"
+                                      className="shrink-0 p-1.5 rounded-lg bg-black/30 hover:bg-white/10 border border-amber-200/18 text-amber-200/80 hover:text-amber-50 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                                    >
+                                      <X aria-hidden="true" className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                  {privateCodeError && (
+                                    <p
+                                      id={`private-code-error-${entry.id}`}
+                                      role="alert"
+                                      className="flex items-start gap-1.5 text-[11px] font-semibold text-rose-200 leading-snug"
+                                    >
+                                      <AlertCircle
+                                        aria-hidden="true"
+                                        className="w-3.5 h-3.5 shrink-0 mt-0.5 text-rose-300"
+                                      />
+                                      <span>{privateCodeError}</span>
+                                    </p>
+                                  )}
+                                </form>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                </section>
+              </div>
             )}
           </div>
 

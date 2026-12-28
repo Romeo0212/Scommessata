@@ -8,7 +8,9 @@ import {
   Clock,
   Copy,
   Crown,
+  Globe,
   Link2,
+  Lock,
   Play,
   Plus,
   Trash2,
@@ -145,6 +147,8 @@ export function LobbyScreen({
   };
 
   const inviteLink = `${window.location.origin}${window.location.pathname}?room=${room.roomCode}`;
+  const isPublicLobby = room.visibility === 'public';
+  const displayLobbyName = room.lobbyName?.trim() || `Stanza ${room.roomCode}`;
 
   return (
     <div className="min-h-[100dvh] w-full overflow-y-auto overflow-x-hidden flex flex-col justify-between px-3 sm:px-5 py-2 sm:py-3 max-w-5xl mx-auto">
@@ -158,31 +162,57 @@ export function LobbyScreen({
           type="button"
           onClick={onLeave}
           aria-label="Esci dalla stanza"
-          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-xs font-semibold text-amber-100 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-xs font-semibold text-amber-100 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
         >
           <ArrowLeft aria-hidden="true" className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Esci</span>
         </button>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 rounded-2xl bg-black/40 border border-amber-300/35 shadow-inner">
-          <span
-            aria-hidden="true"
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              connectionStatus === 'connected'
-                ? 'bg-emerald-400'
-                : connectionStatus === 'reconnecting' || connectionStatus === 'connecting'
-                  ? 'bg-amber-400 animate-pulse'
-                  : 'bg-rose-400'
-            }`}
-            title={CONNECTION_STATUS_LABELS[connectionStatus]}
-          />
-          <span className="sr-only">{CONNECTION_STATUS_LABELS[connectionStatus]},</span>
-          <span className="text-[10px] sm:text-xs font-semibold text-amber-100/80 uppercase tracking-wider">
-            Stanza
-          </span>
-          <span className="font-mono text-base sm:text-lg font-black tracking-[0.22em] text-amber-300 pl-0.5">
-            {room.roomCode}
-          </span>
+        <div className="min-w-0 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-2xl bg-black/40 border border-amber-300/35 shadow-inner">
+          <div className="flex items-center gap-1.5 min-w-0 max-w-full">
+            <span
+              aria-hidden="true"
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                connectionStatus === 'connected'
+                  ? 'bg-emerald-400'
+                  : connectionStatus === 'reconnecting' || connectionStatus === 'connecting'
+                    ? 'bg-amber-400 animate-pulse'
+                    : 'bg-rose-400'
+              }`}
+              title={CONNECTION_STATUS_LABELS[connectionStatus]}
+            />
+            <span className="sr-only">{CONNECTION_STATUS_LABELS[connectionStatus]},</span>
+            <span
+              className="text-xs sm:text-sm font-bold text-amber-50 truncate max-w-[155px] sm:max-w-[210px] md:max-w-[260px]"
+              title={displayLobbyName}
+            >
+              {displayLobbyName}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <span
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold leading-none ${
+                isPublicLobby
+                  ? 'bg-emerald-500/18 border-emerald-400/40 text-emerald-200'
+                  : 'bg-amber-400/16 border-amber-300/40 text-amber-200'
+              }`}
+            >
+              {isPublicLobby ? (
+                <Globe aria-hidden="true" className="w-2.5 h-2.5 shrink-0" />
+              ) : (
+                <Lock aria-hidden="true" className="w-2.5 h-2.5 shrink-0" />
+              )}
+              <span>{isPublicLobby ? 'Pubblica' : 'Privata'}</span>
+            </span>
+            <span aria-hidden="true" className="text-amber-200/35 text-xs">
+              ·
+            </span>
+            <span className="sr-only">Codice stanza</span>
+            <span className="font-mono text-xs sm:text-base font-black tracking-[0.18em] sm:tracking-[0.22em] text-amber-300">
+              {room.roomCode}
+            </span>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -243,7 +273,9 @@ export function LobbyScreen({
               </h1>
               <p className="text-[11px] sm:text-xs text-amber-100/80">
                 {isHost
-                  ? 'Condividi il codice, aggiungi bot se vuoi e avvia la partita.'
+                  ? isPublicLobby
+                    ? 'Lobby pubblica visibile in lista: chiunque può entrare o usare codice e link invito.'
+                    : 'Lobby privata: condividi il codice o il link invito, aggiungi bot e avvia la partita.'
                   : 'Attendi che l’host configuri le regole e avvii la partita.'}
               </p>
             </div>

@@ -3,6 +3,7 @@ import { AnimatePresence, MotionConfig } from 'framer-motion';
 import {
   isValidRoomCode,
   normalizeRoomCode,
+  type LobbyVisibility,
   type RoomMember,
 } from '@scommessata/engine';
 import { GameOverModal } from './components/GameOverModal';
@@ -66,12 +67,20 @@ export function App() {
     offline.startMatch(prefs);
   };
 
-  const handleCreateLobby = (nickname: string) => {
+  const handleCreateLobby = ({
+    nickname,
+    lobbyName,
+    visibility,
+  }: {
+    nickname: string;
+    lobbyName: string;
+    visibility: LobbyVisibility;
+  }) => {
     const safeName = nickname.trim() || 'Ospite';
     const nextPrefs = { ...preferences, nickname: safeName };
     setPreferences(nextPrefs);
     savePreferences(nextPrefs);
-    online.createRoom(safeName);
+    online.createRoom({ nickname: safeName, lobbyName, visibility });
   };
 
   const handleJoinLobby = (roomCode: string, nickname: string) => {
@@ -157,6 +166,7 @@ export function App() {
           inviteBanner={Boolean(initialUrlRoom)}
           onlineLoading={onlineLoading}
           onlineError={online.errorMessage}
+          onlineErrorCode={online.errorCode}
           onClearOnlineError={online.clearError}
           onStart={handleStartOffline}
           onCreateLobby={handleCreateLobby}

@@ -11,6 +11,10 @@
       {
         "name": "ScommessataRoom",
         "class_name": "ScommessataRoom"
+      },
+      {
+        "name": "LobbyDirectory",
+        "class_name": "LobbyDirectory"
       }
     ]
   },
@@ -18,6 +22,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["ScommessataRoom"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["LobbyDirectory"]
     }
   ]
 }
