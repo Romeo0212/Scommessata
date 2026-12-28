@@ -58,6 +58,7 @@ export function App() {
   useEffect(() => {
     if (autoReconnectDoneRef.current) return;
     autoReconnectDoneRef.current = true;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     const activeSession = loadActiveOnlineSession();
     if (activeSession && isValidRoomCode(activeSession.roomCode)) {
       online.joinRoom(activeSession.roomCode, activeSession.nickname, 'code');

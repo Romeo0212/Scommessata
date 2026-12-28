@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   BarChart3,
   BookOpen,
   Bot,
+  Download,
   Globe,
   KeyRound,
   Loader2,
@@ -15,6 +16,7 @@ import {
   RefreshCw,
   Search,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
@@ -34,7 +36,10 @@ import {
   type RoomErrorCode,
 } from '@scommessata/engine';
 import { useLobbyBrowser } from '../hooks/useLobbyBrowser';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { usePwaInstall } from '../hooks/usePwaInstall';
 import { verifyPrivateLobbyCode } from '../online/lobbyApi';
+import { IosInstallModal } from './IosInstallModal';
 import { SuitIcon } from './SuitIcon';
 import {
   buildBotDifficulties,
@@ -193,6 +198,10 @@ export function SetupScreen({
   const [privateCodeError, setPrivateCodeError] = useState<string | null>(null);
   const [verifyingPrivateCode, setVerifyingPrivateCode] = useState(false);
   const [browserStatusAnnouncement, setBrowserStatusAnnouncement] = useState('');
+  const [showIosInstallModal, setShowIosInstallModal] = useState(false);
+
+  const isOnline = useOnlineStatus();
+  const { canInstall, installMethod, promptInstall } = usePwaInstall();
 
   const tabRefs = useRef<Partial<Record<SetupTab, HTMLButtonElement | null>>>({});
   const joinNicknameInputRef = useRef<HTMLInputElement | null>(null);
@@ -201,7 +210,7 @@ export function SetupScreen({
   const lastPublicJoinLobbyIdRef = useRef<string | null>(null);
   const pendingAutoExpandPrivateLobbyIdRef = useRef<string | null>(null);
 
-  const lobbyBrowser = useLobbyBrowser({ enabled: tab === 'join' });
+  const lobbyBrowser = useLobbyBrowser({ enabled: tab === 'join' && isOnline });
   const { refresh: refreshLobbies } = lobbyBrowser;
 
   useEffect(() => {
@@ -422,6 +431,7 @@ export function SetupScreen({
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isOnline) return;
     setLocalError(null);
     setLobbyNameError(null);
 
@@ -442,6 +452,7 @@ export function SetupScreen({
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isOnline) return;
     const normalized = normalizeRoomCode(roomCodeInput);
     if (!isValidRoomCode(normalized)) {
       setLocalError(
@@ -456,7 +467,7 @@ export function SetupScreen({
   };
 
   const handleJoinPublicLobby = (entry: PublicLobbyEntry) => {
-    if (!entry.roomCode || entry.status !== 'waiting') return;
+    if (!isOnline || !entry.roomCode || entry.status !== 'waiting') return;
     setLocalError(null);
     lastPublicJoinLobbyIdRef.current = entry.id;
     pendingAutoExpandPrivateLobbyIdRef.current = null;
@@ -482,6 +493,7 @@ export function SetupScreen({
 
   const handlePrivateCodeSubmit = async (e: React.FormEvent, entry: PublicLobbyEntry) => {
     e.preventDefault();
+    if (!isOnline) return;
     const normalized = normalizeRoomCode(privateCodeInput);
     if (!isValidRoomCode(normalized)) {
       setPrivateCodeError(
@@ -510,9 +522,18 @@ export function SetupScreen({
   };
 
   const handleManualRefresh = () => {
+    if (!isOnline) return;
     manualRefreshPendingRef.current = true;
     setBrowserStatusAnnouncement('Aggiornamento elenco lobby in corso.');
     lobbyBrowser.refresh();
+  };
+
+  const handleInstallClick = () => {
+    if (installMethod === 'native') {
+      void promptInstall();
+    } else if (installMethod === 'ios') {
+      setShowIosInstallModal(true);
+    }
   };
 
   return (
@@ -1054,7 +1075,30 @@ export function SetupScreen({
                     </p>
                   </div>
 
-                  {otherCreateError && (
+                  {!isOnline && (
+                    <div
+                      role="status"
+                      className="flex items-start gap-2 rounded-xl bg-amber-950/55 border border-amber-400/35 px-3 py-2 text-xs text-amber-100"
+                    >
+                      <WifiOff
+                        aria-hidden="true"
+                        className="w-4 h-4 shrink-0 mt-0.5 text-amber-300"
+                      />
+                      <span>
+                        Sei offline: la modalità{' '}
+                        <button
+                          type="button"
+                          onClick={() => switchTab('offline')}
+                          className="font-bold text-amber-300 underline hover:text-amber-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded"
+                        >
+                          Vs Bot
+                        </button>{' '}
+                        è disponibile, per le lobby online riconnettiti a internet.
+                      </span>
+                    </div>
+                  )}
+
+                  {isOnline && otherCreateError && (
                     <div
                       role="alert"
                       className="flex items-start gap-2 rounded-xl bg-rose-950/60 border border-rose-400/40 px-3 py-2 text-xs text-rose-200"
@@ -1070,8 +1114,8 @@ export function SetupScreen({
 
                 <button
                   type="submit"
-                  disabled={onlineLoading}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 disabled:opacity-65 text-amber-950 font-extrabold text-sm sm:text-base shadow-[0_8px_24px_rgba(217,154,36,0.34),inset_0_1px_0_rgba(255,250,220,0.65)] transition cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e1e18]"
+                  disabled={onlineLoading || !isOnline}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 disabled:opacity-55 text-amber-950 font-extrabold text-sm sm:text-base shadow-[0_8px_24px_rgba(217,154,36,0.34),inset_0_1px_0_rgba(255,250,220,0.65)] transition cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e1e18]"
                 >
                   {onlineLoading ? (
                     <>
@@ -1096,6 +1140,29 @@ export function SetupScreen({
                 <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
                   {browserStatusAnnouncement}
                 </div>
+
+                {!isOnline && (
+                  <div
+                    role="status"
+                    className="flex items-start gap-2 rounded-xl bg-amber-950/55 border border-amber-400/35 px-3 py-2 text-xs text-amber-100 shrink-0"
+                  >
+                    <WifiOff
+                      aria-hidden="true"
+                      className="w-4 h-4 shrink-0 mt-0.5 text-amber-300"
+                    />
+                    <span>
+                      Sei offline: la modalità{' '}
+                      <button
+                        type="button"
+                        onClick={() => switchTab('offline')}
+                        className="font-bold text-amber-300 underline hover:text-amber-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded"
+                      >
+                        Vs Bot
+                      </button>{' '}
+                      è disponibile, per le lobby online riconnettiti a internet.
+                    </span>
+                  </div>
+                )}
 
                 {inviteBanner && roomCodeInput && (
                   <div className="rounded-xl bg-emerald-900/45 border border-emerald-400/35 px-3 py-1.5 text-xs font-semibold text-emerald-100 text-center">
@@ -1168,8 +1235,8 @@ export function SetupScreen({
                         />
                         <button
                           type="submit"
-                          disabled={onlineLoading}
-                          className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 disabled:opacity-65 text-amber-950 font-extrabold text-xs sm:text-sm shadow transition cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                          disabled={onlineLoading || !isOnline}
+                          className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 disabled:opacity-55 text-amber-950 font-extrabold text-xs sm:text-sm shadow transition cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
                         >
                           {onlineLoading ? (
                             <Loader2 aria-hidden="true" className="w-3.5 h-3.5 animate-spin" />
@@ -1263,9 +1330,9 @@ export function SetupScreen({
                       <button
                         type="button"
                         onClick={handleManualRefresh}
-                        disabled={lobbyBrowser.isRefreshing}
+                        disabled={lobbyBrowser.isRefreshing || !isOnline}
                         aria-label="Aggiorna elenco lobby"
-                        className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/30 hover:bg-white/10 disabled:opacity-65 border border-amber-200/18 text-[11px] font-bold text-amber-100 transition cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                        className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/30 hover:bg-white/10 disabled:opacity-55 border border-amber-200/18 text-[11px] font-bold text-amber-100 transition cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                       >
                         <RefreshCw
                           aria-hidden="true"
@@ -1276,7 +1343,7 @@ export function SetupScreen({
                     </div>
                   </div>
 
-                  {lobbyBrowser.error && lobbyBrowser.lobbies.length > 0 && (
+                  {isOnline && lobbyBrowser.error && lobbyBrowser.lobbies.length > 0 && (
                     <div
                       role="alert"
                       className="flex items-center justify-between gap-2 rounded-lg bg-rose-950/50 border border-rose-400/35 px-2.5 py-1 text-[11px] text-rose-200 shrink-0"
@@ -1294,7 +1361,25 @@ export function SetupScreen({
 
                   {/* Controlled-Scroll Lobby List */}
                   <div className="max-h-[196px] sm:max-h-[214px] overflow-y-auto parlor-scrollbar pr-0.5">
-                    {lobbyBrowser.isLoading && !lobbyBrowser.hasLoadedOnce ? (
+                    {!isOnline ? (
+                      <div className="flex flex-col items-center justify-center gap-1.5 py-6 px-3 rounded-xl bg-black/20 border border-amber-200/10 text-center">
+                        <WifiOff aria-hidden="true" className="w-5 h-5 text-amber-300/80" />
+                        <p className="text-xs font-semibold text-amber-100/90">
+                          Connessione assente
+                        </p>
+                        <p className="text-[11px] text-amber-100/70">
+                          Le lobby online richiedono internet. Nel frattempo puoi giocare{' '}
+                          <button
+                            type="button"
+                            onClick={() => switchTab('offline')}
+                            className="font-bold text-amber-300 underline hover:text-amber-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded"
+                          >
+                            Vs Bot offline
+                          </button>
+                          .
+                        </p>
+                      </div>
+                    ) : lobbyBrowser.isLoading && !lobbyBrowser.hasLoadedOnce ? (
                       <div
                         role="status"
                         className="flex items-center justify-center gap-2 py-8 rounded-xl bg-black/20 border border-amber-200/10 text-xs font-medium text-amber-100/80"
@@ -1582,26 +1667,46 @@ export function SetupScreen({
           </div>
 
           {/* Bottom Secondary Buttons (Always visible on all tabs) */}
-          <div className="grid grid-cols-2 gap-2 pt-0 sm:pt-0.5 shrink-0">
+          <div
+            className={`grid gap-2 pt-0 sm:pt-0.5 shrink-0 ${
+              canInstall ? 'grid-cols-3' : 'grid-cols-2'
+            }`}
+          >
             <button
               type="button"
               onClick={onOpenStats}
-              className="flex items-center justify-center gap-1.5 py-1.5 sm:py-2 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              className="flex items-center justify-center gap-1.5 py-1.5 sm:py-2 px-1.5 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
             >
-              <BarChart3 aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
-              Statistiche
+              <BarChart3 aria-hidden="true" className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span className="truncate">Statistiche</span>
             </button>
             <button
               type="button"
               onClick={onOpenRules}
-              className="flex items-center justify-center gap-1.5 py-1.5 sm:py-2 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              className="flex items-center justify-center gap-1.5 py-1.5 sm:py-2 px-1.5 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
             >
-              <BookOpen aria-hidden="true" className="w-3.5 h-3.5 text-emerald-300" />
-              Regole rapide
+              <BookOpen aria-hidden="true" className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <span className="truncate">Regole rapide</span>
             </button>
+            {canInstall && (
+              <button
+                type="button"
+                onClick={handleInstallClick}
+                className="flex items-center justify-center gap-1.5 py-1.5 sm:py-2 px-1.5 rounded-xl bg-black/25 hover:bg-white/10 border border-amber-200/15 text-amber-100/90 text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              >
+                <Download aria-hidden="true" className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                <span className="truncate">Installa app</span>
+              </button>
+            )}
           </div>
         </main>
       </motion.div>
+
+      <AnimatePresence>
+        {showIosInstallModal && (
+          <IosInstallModal onClose={() => setShowIosInstallModal(false)} />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
