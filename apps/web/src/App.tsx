@@ -10,6 +10,7 @@ import {
 import { GameOverModal } from './components/GameOverModal';
 import { GameTable } from './components/GameTable';
 import { LobbyScreen } from './components/LobbyScreen';
+import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { RoomChatOverlay, useRoomChatState } from './components/RoomChat';
 import { RoundSummaryModal } from './components/RoundSummaryModal';
 import { RulesModal } from './components/RulesModal';
@@ -17,6 +18,7 @@ import { SetupScreen, type SetupTab } from './components/SetupScreen';
 import { StatsModal } from './components/StatsModal';
 import { HUMAN_PLAYER_ID, useOfflineGame } from './hooks/useOfflineGame';
 import { useOnlineGame } from './hooks/useOnlineGame';
+import { usePwaUpdate } from './hooks/usePwaUpdate';
 import { loadActiveOnlineSession } from './online/sessionToken';
 import {
   loadLocalStore,
@@ -49,6 +51,7 @@ export function App() {
   // Offline mode pauses manually on TRICK_RESULT (click or Spacebar).
   const offline = useOfflineGame({ trickResultAutoAdvanceMs: null });
   const online = useOnlineGame();
+  const pwaUpdate = usePwaUpdate();
 
   const initialSetupTab: SetupTab =
     initialUrlRoom || online.errorCode === 'PLAYER_KICKED' ? 'join' : 'offline';
@@ -106,6 +109,13 @@ export function App() {
   const isOnlineActive = Boolean((isOnlineLobby || isOnlinePlaying) && online.room && online.playerId);
   const isOfflinePlaying = Boolean(offline.view);
   const isPlaying = isOnlinePlaying || isOfflinePlaying;
+  const isHomeScreen = !isOnlineLobby && !isOnlinePlaying && !isOfflinePlaying;
+  const isOfflineGameOver = Boolean(isOfflinePlaying && offline.view?.phase === 'GAME_OVER');
+  const isOnlineGameOver = Boolean(isOnlinePlaying && online.view?.phase === 'GAME_OVER');
+  const canShowPwaUpdateBanner =
+    pwaUpdate.needRefresh &&
+    !pwaUpdate.dismissed &&
+    (isHomeScreen || isOnlineLobby || isOfflineGameOver || isOnlineGameOver);
 
   useEffect(() => {
     if (!isOnlineActive) {
@@ -345,6 +355,19 @@ export function App() {
       {/* Rules Modal */}
       <AnimatePresence>
         {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+      </AnimatePresence>
+
+      {/* Discreet PWA update banner (only in safe non-active-match states) */}
+      <AnimatePresence>
+        {canShowPwaUpdateBanner && (
+          <PwaUpdateBanner
+            isUpdating={pwaUpdate.isUpdating}
+            onUpdate={() => {
+              void pwaUpdate.applyUpdate();
+            }}
+            onDismiss={pwaUpdate.dismissUpdate}
+          />
+        )}
       </AnimatePresence>
       </div>
     </MotionConfig>
