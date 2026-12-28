@@ -147,6 +147,13 @@ export class ScommessataRoom extends Server<Env> {
         }
       }
     }
+
+    if (result.chatMessage) {
+      for (const conn of this.getConnections<ConnState>()) {
+        if (!conn.state?.playerId) continue;
+        sendJson(conn, { type: 'chat_message', message: result.chatMessage });
+      }
+    }
   }
 
   override async onStart(): Promise<void> {
@@ -319,6 +326,12 @@ export class ScommessataRoom extends Server<Env> {
         result = this.controller.handleLeave(playerId);
         connection.setState({});
         break;
+      case 'chat_send':
+        if (typeof msg.text !== 'string') {
+          return;
+        }
+        result = this.controller.handleChatSend(playerId, msg.text);
+        break;
       default:
         sendJson(connection, {
           type: 'error',
@@ -337,7 +350,12 @@ export class ScommessataRoom extends Server<Env> {
       return;
     }
 
-    if (!result.broadcast && result.notices.length === 0 && !result.shouldClearStorage) {
+    if (
+      !result.broadcast &&
+      result.notices.length === 0 &&
+      !result.chatMessage &&
+      !result.shouldClearStorage
+    ) {
       return;
     }
 

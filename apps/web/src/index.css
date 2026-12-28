@@ -101,6 +101,10 @@
   aspect-ratio: 5 / 8;
 }
 
+.hand-dock-empty-slot {
+  min-height: calc(clamp(54px, min(16vw, 12.2dvh), 92px) * 1.6 + 8px);
+}
+
 .card-size-trick {
   width: clamp(42px, min(11vw, 9.4dvh), 72px);
   aspect-ratio: 5 / 8;

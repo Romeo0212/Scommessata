@@ -84,6 +84,19 @@ export interface RoomNotice {
   createdAt: number;
 }
 
+export const CHAT_MAX_LENGTH = 160;
+
+export const CHAT_HISTORY_LIMIT = 50;
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  timestamp: number;
+  isSpectator: boolean;
+}
+
 export type RoomErrorCode =
   | 'ROOM_NOT_FOUND'
   | 'ROOM_FULL'
@@ -91,7 +104,8 @@ export type RoomErrorCode =
   | 'NOT_HOST'
   | 'INVALID_STATE'
   | 'INVALID_ACTION'
-  | 'INVALID_MESSAGE';
+  | 'INVALID_MESSAGE'
+  | 'CHAT_RATE_LIMITED';
 
 export interface RoomSnapshot {
   roomCode: string;
@@ -101,6 +115,7 @@ export interface RoomSnapshot {
   settings: LobbySettings;
   members: RoomMember[];
   gameView: PlayerView | null;
+  chatHistory: ChatMessage[];
   serverNowMs: number;
   turnDeadlineMs: number | null;
   turnTotalMs: number | null;
@@ -127,9 +142,11 @@ export type ClientMessage =
   | { type: 'ready_next_round' }
   | { type: 'replace_disconnected_with_bot'; playerId: string }
   | { type: 'return_to_lobby' }
-  | { type: 'leave_room' };
+  | { type: 'leave_room' }
+  | { type: 'chat_send'; text: string };
 
 export type ServerMessage =
   | { type: 'room_state'; snapshot: RoomSnapshot }
   | { type: 'notice'; notice: RoomNotice }
+  | { type: 'chat_message'; message: ChatMessage }
   | { type: 'error'; code: RoomErrorCode; message: string };

@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, createInitialState, type Card, type GameState } from '@scommessata/engine';
+import {
+  applyAction,
+  CHAT_HISTORY_LIMIT,
+  CHAT_MAX_LENGTH,
+  createInitialState,
+  type Card,
+  type GameState,
+} from '@scommessata/engine';
 import {
   BOT_TURN_MAX_MS,
   BOT_TURN_MIN_MS,
+  CHAT_RATE_LIMIT_MAX_MESSAGES,
+  CHAT_RATE_LIMIT_WINDOW_MS,
   DISCONNECTED_FIRST_TURN_FALLBACK_MS,
   DISCONNECTED_GRACE_MS,
   RoomController,
@@ -658,5 +667,126 @@ describe('RoomController', () => {
     expect(snap.gameView?.lastRoundSummary?.roundNumber).toBe(3);
     expect(snap.roundSummaryDeadlineMs).toBeNull();
     expect(ctrl.getNextAlarmMs()).toBeNull();
+  });
+
+  it('handles chat send/broadcast, trimming, 160-char max length, non-member/empty filtering, and spectator tag', () => {
+    const clock = createClock(700_000);
+    const ctrl = new RoomController('CHT11', null, { now: clock.now, rng: () => 0.2 });
+    const p1 = ctrl.handleJoin({ sessionToken: 'tok_1', nickname: 'Alice', intent: 'create' }).joinedPlayerId!;
+    const p2 = ctrl.handleJoin({ sessionToken: 'tok_2', nickname: 'Bob', intent: 'join' }).joinedPlayerId!;
+    ctrl.handleAddBot(p1);
+    const botId = ctrl.getSnapshotForPlayer(p1)!.members.find((m) => m.isBot)!.id;
+
+    // Non-members, bots, and whitespace-only messages are silently ignored
+    expect(ctrl.handleChatSend('stranger', 'Ciao').chatMessage).toBeUndefined();
+    expect(ctrl.handleChatSend('stranger', 'Ciao').error).toBeUndefined();
+    expect(ctrl.handleChatSend(botId, 'Beep').chatMessage).toBeUndefined();
+    expect(ctrl.handleChatSend(p1, '   \n\t  ').chatMessage).toBeUndefined();
+    expect(ctrl.handleChatSend(p1, '   ').error).toBeUndefined();
+
+    // Valid lobby message is trimmed and returned for broadcast with isSpectator=false
+    const res1 = ctrl.handleChatSend(p1, '  Ciao a tutti!\nPronti?  ');
+    expect(res1.error).toBeUndefined();
+    expect(res1.broadcast).toBe(false);
+    expect(res1.chatMessage).toEqual({
+      id: 'c_1',
+      senderId: p1,
+      senderName: 'Alice',
+      text: 'Ciao a tutti! Pronti?',
+      timestamp: 700_000,
+      isSpectator: false,
+    });
+
+    // Long message is clamped to CHAT_MAX_LENGTH (160 chars)
+    const longInput = `  ${'A'.repeat(220)}  `;
+    const resLong = ctrl.handleChatSend(p2, longInput);
+    expect(resLong.error).toBeUndefined();
+    expect(resLong.chatMessage?.text).toHaveLength(CHAT_MAX_LENGTH);
+    expect(resLong.chatMessage?.text).toBe('A'.repeat(CHAT_MAX_LENGTH));
+
+    // Boundary emoji (UTF-16 surrogate pair) is never split into a broken code unit
+    const emojiBoundary = `${'x'.repeat(CHAT_MAX_LENGTH - 1)}👏`;
+    const resEmoji = ctrl.handleChatSend(p2, emojiBoundary);
+    expect(resEmoji.chatMessage?.text).toBe('x'.repeat(CHAT_MAX_LENGTH - 1));
+
+    // Start game and eliminate Bob -> Bob's chat messages are flagged isSpectator=true
+    ctrl.handleStartGame(p1);
+    const g = ctrl.getState().gameState!;
+    injectGameState(ctrl, {
+      ...g,
+      players: g.players.map((p) => (p.id === p2 ? { ...p, lives: 0, eliminated: true } : p)),
+    });
+
+    clock.advance(5_000);
+    const activeRes = ctrl.handleChatSend(p1, 'Bella mano!');
+    const spectatorRes = ctrl.handleChatSend(p2, 'Tifo da fuori!');
+    expect(activeRes.chatMessage?.isSpectator).toBe(false);
+    expect(spectatorRes.chatMessage?.isSpectator).toBe(true);
+  });
+
+  it('caps chat history to last 50 messages, persists across snapshot & hibernation, and clears on room destruction', () => {
+    const clock = createClock(800_000);
+    let ctrl = new RoomController('CHT50', null, { now: clock.now, rng: () => 0.2 });
+    const p1 = ctrl.handleJoin({ sessionToken: 'tok_1', nickname: 'Alice', intent: 'create' }).joinedPlayerId!;
+
+    // Send 60 messages spaced outside the rate-limit window
+    for (let i = 1; i <= 60; i += 1) {
+      clock.advance(2_000);
+      const res = ctrl.handleChatSend(p1, `Msg #${i}`);
+      expect(res.error).toBeUndefined();
+      expect(res.chatMessage?.text).toBe(`Msg #${i}`);
+    }
+
+    // Snapshot exposes strictly the latest 50 messages (#11..#60)
+    const snap1 = ctrl.getSnapshotForPlayer(p1)!;
+    expect(snap1.chatHistory).toHaveLength(CHAT_HISTORY_LIMIT);
+    expect(snap1.chatHistory[0].text).toBe('Msg #11');
+    expect(snap1.chatHistory[CHAT_HISTORY_LIMIT - 1].text).toBe('Msg #60');
+
+    // Simulate Durable Object hibernation restore + new player joining
+    const persisted = structuredClone(ctrl.getState());
+    ctrl = new RoomController('', persisted, { now: clock.now, rng: () => 0.2 });
+    const p2 = ctrl.handleJoin({ sessionToken: 'tok_2', nickname: 'Bob', intent: 'join' }).joinedPlayerId!;
+    const bobSnap = ctrl.getSnapshotForPlayer(p2)!;
+    expect(bobSnap.chatHistory).toHaveLength(CHAT_HISTORY_LIMIT);
+    expect(bobSnap.chatHistory[0].text).toBe('Msg #11');
+    expect(bobSnap.chatHistory[CHAT_HISTORY_LIMIT - 1].text).toBe('Msg #60');
+
+    // Destroy room (all humans leave) -> chat history wiped and storage cleared
+    ctrl.handleLeave(p2);
+    const destroyRes = ctrl.handleLeave(p1);
+    expect(destroyRes.shouldClearStorage).toBe(true);
+    expect(ctrl.getState().chatHistory).toEqual([]);
+  });
+
+  it('enforces per-player chat rate limit without affecting other players and recovers after window expires', () => {
+    const clock = createClock(900_000);
+    const ctrl = new RoomController('CHT99', null, { now: clock.now, rng: () => 0.2 });
+    const p1 = ctrl.handleJoin({ sessionToken: 'tok_1', nickname: 'Alice', intent: 'create' }).joinedPlayerId!;
+    const p2 = ctrl.handleJoin({ sessionToken: 'tok_2', nickname: 'Bob', intent: 'join' }).joinedPlayerId!;
+
+    // First 4 messages within 4s succeed
+    for (let i = 1; i <= CHAT_RATE_LIMIT_MAX_MESSAGES; i += 1) {
+      const res = ctrl.handleChatSend(p1, `Spam ${i}`);
+      expect(res.error).toBeUndefined();
+      expect(res.chatMessage?.text).toBe(`Spam ${i}`);
+      clock.advance(500);
+    }
+
+    // 5th message within the 4s window is rejected with CHAT_RATE_LIMITED
+    const blocked = ctrl.handleChatSend(p1, 'Spam 5');
+    expect(blocked.error?.code).toBe('CHAT_RATE_LIMITED');
+    expect(blocked.chatMessage).toBeUndefined();
+
+    // Another player is completely unaffected by p1's rate limit
+    const bobRes = ctrl.handleChatSend(p2, 'Io posso scrivere!');
+    expect(bobRes.error).toBeUndefined();
+    expect(bobRes.chatMessage?.text).toBe('Io posso scrivere!');
+
+    // Once the first timestamp ages past CHAT_RATE_LIMIT_WINDOW_MS, p1 can send again
+    clock.set(900_000 + CHAT_RATE_LIMIT_WINDOW_MS);
+    const recovered = ctrl.handleChatSend(p1, 'Di nuovo attivo');
+    expect(recovered.error).toBeUndefined();
+    expect(recovered.chatMessage?.text).toBe('Di nuovo attivo');
   });
 });

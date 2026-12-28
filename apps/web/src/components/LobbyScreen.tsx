@@ -25,6 +25,7 @@ import type {
   TrickPauseMode,
   TurnTimerSeconds,
 } from '@scommessata/engine';
+import { ChatToggleButton, type RoomChatButtonControl } from './RoomChat';
 
 interface LobbyScreenProps {
   room: RoomSnapshot;
@@ -32,6 +33,7 @@ interface LobbyScreenProps {
   isHost: boolean;
   connectionStatus: 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
   notice: RoomNotice | null;
+  chat: RoomChatButtonControl;
   onDismissNotice: () => void;
   onUpdateSettings: (partial: Partial<LobbySettings>) => void;
   onAddBot: () => void;
@@ -106,6 +108,7 @@ export function LobbyScreen({
   isHost,
   connectionStatus,
   notice,
+  chat,
   onDismissNotice,
   onUpdateSettings,
   onAddBot,
@@ -182,15 +185,23 @@ export function LobbyScreen({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenRules}
-          aria-label="Regole rapide"
-          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-xs font-semibold text-amber-100 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-        >
-          <BookOpen aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
-          <span className="hidden sm:inline">Regole</span>
-        </button>
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <ChatToggleButton
+            isOpen={chat.isOpen}
+            unreadCount={chat.unreadCount}
+            onToggle={chat.onToggle}
+            buttonRef={chat.buttonRef}
+          />
+          <button
+            type="button"
+            onClick={onOpenRules}
+            aria-label="Regole rapide"
+            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-xs font-semibold text-amber-100 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          >
+            <BookOpen aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
+            <span className="hidden sm:inline">Regole</span>
+          </button>
+        </div>
       </header>
 
       {/* Transient Notice Toast */}

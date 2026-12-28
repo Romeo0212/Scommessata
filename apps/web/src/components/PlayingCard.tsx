@@ -126,15 +126,17 @@ const SIZE_CLASSES: Record<
   },
 };
 
+const failedCardImageUrls = new Set<string>();
+
 function CardFaceContent({ card, size }: { card: Card; size: CardSize }) {
-  const [imgFailed, setImgFailed] = useState(false);
   const src = getCardImagePath(card);
+  const [imgFailed, setImgFailed] = useState(() => failedCardImageUrls.has(src));
   const meta = SUIT_META[card.suit];
   const aceDenari = isAceOfDenari(card);
   const s = SIZE_CLASSES[size];
 
   useEffect(() => {
-    setImgFailed(false);
+    setImgFailed(failedCardImageUrls.has(src));
   }, [src]);
 
   if (!imgFailed) {
@@ -143,7 +145,10 @@ function CardFaceContent({ card, size }: { card: Card; size: CardSize }) {
         src={src}
         alt=""
         aria-hidden="true"
-        onError={() => setImgFailed(true)}
+        onError={() => {
+          failedCardImageUrls.add(src);
+          setImgFailed(true);
+        }}
         draggable={false}
         className="w-full h-full object-cover rounded-[inherit] select-none"
       />
@@ -233,11 +238,11 @@ function CardFaceContent({ card, size }: { card: Card; size: CardSize }) {
 }
 
 function CardBackContent({ compact = false }: { compact?: boolean }) {
-  const [imgFailed, setImgFailed] = useState(false);
   const src = getCardBackImagePath();
+  const [imgFailed, setImgFailed] = useState(() => failedCardImageUrls.has(src));
 
   useEffect(() => {
-    setImgFailed(false);
+    setImgFailed(failedCardImageUrls.has(src));
   }, [src]);
 
   if (!imgFailed) {
@@ -246,7 +251,10 @@ function CardBackContent({ compact = false }: { compact?: boolean }) {
         src={src}
         alt=""
         aria-hidden="true"
-        onError={() => setImgFailed(true)}
+        onError={() => {
+          failedCardImageUrls.add(src);
+          setImgFailed(true);
+        }}
         draggable={false}
         className="w-full h-full object-cover rounded-[inherit] select-none"
       />

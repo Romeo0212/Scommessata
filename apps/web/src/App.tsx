@@ -8,6 +8,7 @@ import {
 import { GameOverModal } from './components/GameOverModal';
 import { GameTable } from './components/GameTable';
 import { LobbyScreen } from './components/LobbyScreen';
+import { RoomChatOverlay, useRoomChatState } from './components/RoomChat';
 import { RoundSummaryModal } from './components/RoundSummaryModal';
 import { RulesModal } from './components/RulesModal';
 import { SetupScreen, type SetupTab } from './components/SetupScreen';
@@ -38,6 +39,8 @@ export function App() {
   );
   const [showStats, setShowStats] = useState(false);
   const [showRules, setShowRules] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const chatButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const initialUrlRoom = useMemo(() => getInitialRoomFromUrl(), []);
   const initialSetupTab: SetupTab = initialUrlRoom ? 'join' : 'offline';
@@ -81,8 +84,34 @@ export function App() {
 
   const isOnlineLobby = online.room?.status === 'LOBBY';
   const isOnlinePlaying = Boolean(online.room?.status === 'PLAYING' && online.view);
+  const isOnlineActive = Boolean((isOnlineLobby || isOnlinePlaying) && online.room && online.playerId);
   const isOfflinePlaying = Boolean(offline.view);
   const isPlaying = isOnlinePlaying || isOfflinePlaying;
+
+  useEffect(() => {
+    if (!isOnlineActive) {
+      setIsChatOpen(false);
+    }
+  }, [isOnlineActive]);
+
+  const roomChat = useRoomChatState({
+    roomCode: isOnlineActive ? (online.room?.roomCode ?? null) : null,
+    messages: online.chatMessages,
+    playerId: online.playerId,
+    isOpen: isChatOpen,
+  });
+
+  const chatControl = {
+    isOpen: isChatOpen,
+    unreadCount: roomChat.unreadCount,
+    onToggle: () => setIsChatOpen((prev) => !prev),
+    buttonRef: chatButtonRef,
+  };
+
+  const hasBlockingModal =
+    showStats ||
+    showRules ||
+    Boolean(isOnlinePlaying && online.view && (online.view.phase === 'ROUND_SUMMARY' || online.view.phase === 'GAME_OVER'));
 
   const onlineMembersById = useMemo(() => {
     const map: Record<string, RoomMember> = {};
@@ -135,6 +164,7 @@ export function App() {
             online.connectionStatus === 'idle' ? 'disconnected' : online.connectionStatus
           }
           notice={online.notice}
+          chat={chatControl}
           onDismissNotice={online.dismissNotice}
           onUpdateSettings={online.updateSettings}
           onAddBot={online.addBot}
@@ -176,10 +206,12 @@ export function App() {
               online.connectionStatus === 'idle' ? 'disconnected' : online.connectionStatus,
             membersById: onlineMembersById,
             trickPauseMode: online.room.settings.trickPauseMode,
+            hasTurnTimer: online.room.settings.turnTimerSeconds !== null,
             clockOffsetMs: online.clockOffsetMs,
             turnTimer: online.turnTimer,
             trickTimer: online.trickTimer,
             notice: online.notice,
+            chat: chatControl,
             onDismissNotice: online.dismissNotice,
             onReplaceDisconnectedWithBot: online.replaceDisconnectedWithBot,
           }}
@@ -250,6 +282,26 @@ export function App() {
             isHost: online.isHost,
             hostName: onlineHostName,
           }}
+        />
+      )}
+
+      {/* Online Room Chat Overlay (only in multiplayer online, never offline) */}
+      {isOnlineActive && online.room && online.playerId && (
+        <RoomChatOverlay
+          isOpen={isChatOpen}
+          messages={online.chatMessages}
+          playerId={online.playerId}
+          connectionStatus={
+            online.connectionStatus === 'idle' ? 'disconnected' : online.connectionStatus
+          }
+          chatError={online.chatError}
+          previewMessage={roomChat.previewMessage}
+          mutePreviews={roomChat.mutePreviews}
+          hasBlockingModal={hasBlockingModal}
+          triggerRef={chatButtonRef}
+          onClose={() => setIsChatOpen(false)}
+          onSendMessage={online.sendChatMessage}
+          onToggleMutePreviews={roomChat.toggleMutePreviews}
         />
       )}
 

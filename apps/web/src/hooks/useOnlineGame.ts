@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import PartySocket from 'partysocket';
 import {
+  CHAT_HISTORY_LIMIT,
   generateRoomCode,
   isValidRoomCode,
   normalizeRoomCode,
   type AceChoice,
   type BotDifficulty,
   type CardId,
+  type ChatMessage,
   type ClientMessage,
   type LobbySettings,
   type PlayerView,
@@ -74,6 +76,10 @@ export interface UseOnlineGameResult {
   removeDisconnected: (playerId: string) => void;
   startGame: () => void;
   replaceDisconnectedWithBot: (playerId: string) => void;
+  chatMessages: ChatMessage[];
+  chatError: string | null;
+  sendChatMessage: (text: string) => void;
+  clearChatError: () => void;
 }
 
 function setUrlRoomParam(roomCode: string | null): void {
@@ -106,6 +112,8 @@ export function useOnlineGame(): UseOnlineGameResult {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<RoomNotice | null>(null);
   const [skipToastMessage, setSkipToastMessage] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatError, setChatError] = useState<string | null>(null);
 
   const [turnRemainingSeconds, setTurnRemainingSeconds] = useState<number | null>(null);
   const [trickRemainingSeconds, setTrickRemainingSeconds] = useState<number | null>(null);
@@ -119,6 +127,7 @@ export function useOnlineGame(): UseOnlineGameResult {
   const hasJoinedOnceRef = useRef(false);
   const clockOffsetRef = useRef(0);
   const noticeTimerRef = useRef<number | null>(null);
+  const chatErrorTimerRef = useRef<number | null>(null);
   const skipToastRoundRef = useRef<number | null>(null);
 
   // Stats deduplication keyed by roomCode + match lifecycle
@@ -133,6 +142,25 @@ export function useOnlineGame(): UseOnlineGameResult {
   }, []);
 
   const clearError = useCallback(() => setErrorMessage(null), []);
+
+  const clearChatError = useCallback(() => {
+    if (chatErrorTimerRef.current !== null) {
+      window.clearTimeout(chatErrorTimerRef.current);
+      chatErrorTimerRef.current = null;
+    }
+    setChatError(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+      if (chatErrorTimerRef.current !== null) {
+        window.clearTimeout(chatErrorTimerRef.current);
+      }
+    };
+  }, []);
 
   const dismissNotice = useCallback(() => {
     if (noticeTimerRef.current !== null) {
@@ -161,13 +189,15 @@ export function useOnlineGame(): UseOnlineGameResult {
       setNotice(null);
       setRoom(null);
       setSkipToastMessage(null);
+      setChatMessages([]);
+      clearChatError();
       intentRef.current = 'create';
       hasJoinedOnceRef.current = false;
       resetMatchStatsTracking(code);
       setConnectionStatus('connecting');
       setTarget({ roomCode: code, nickname: safeName, intent: 'create' });
     },
-    [resetMatchStatsTracking],
+    [resetMatchStatsTracking, clearChatError],
   );
 
   const joinRoom = useCallback(
@@ -182,13 +212,15 @@ export function useOnlineGame(): UseOnlineGameResult {
       setNotice(null);
       setRoom(null);
       setSkipToastMessage(null);
+      setChatMessages([]);
+      clearChatError();
       intentRef.current = 'join';
       hasJoinedOnceRef.current = false;
       resetMatchStatsTracking(code);
       setConnectionStatus('connecting');
       setTarget({ roomCode: code, nickname: safeName, intent: 'join' });
     },
-    [resetMatchStatsTracking],
+    [resetMatchStatsTracking, clearChatError],
   );
 
   const exitToMenu = useCallback(() => {
@@ -202,10 +234,12 @@ export function useOnlineGame(): UseOnlineGameResult {
     setNotice(null);
     setSkipToastMessage(null);
     setErrorMessage(null);
+    setChatMessages([]);
+    clearChatError();
     setTurnRemainingSeconds(null);
     setTrickRemainingSeconds(null);
     setRoundSummaryRemainingSeconds(null);
-  }, [send]);
+  }, [send, clearChatError]);
 
   // Connect & maintain PartySocket lifecycle (React 19 StrictMode safe: never sends leave_room on cleanup!)
   useEffect(() => {
@@ -246,6 +280,7 @@ export function useOnlineGame(): UseOnlineGameResult {
         intentRef.current = 'join';
         setErrorMessage(null);
         setRoom(snapshot);
+        setChatMessages(snapshot.chatHistory ?? []);
         saveActiveOnlineSession({
           roomCode: snapshot.roomCode,
           nickname: target.nickname,
@@ -258,6 +293,15 @@ export function useOnlineGame(): UseOnlineGameResult {
           recordedRoundsRef.current = new Set();
           skipToastRoundRef.current = null;
         }
+        return;
+      }
+
+      if (data.type === 'chat_message') {
+        setChatMessages((prev) => {
+          if (prev.some((m) => m.id === data.message.id)) return prev;
+          const next = [...prev, data.message];
+          return next.length > CHAT_HISTORY_LIMIT ? next.slice(-CHAT_HISTORY_LIMIT) : next;
+        });
         return;
       }
 
@@ -274,6 +318,18 @@ export function useOnlineGame(): UseOnlineGameResult {
       }
 
       if (data.type === 'error') {
+        if (data.code === 'CHAT_RATE_LIMITED') {
+          setChatError(data.message);
+          if (chatErrorTimerRef.current !== null) {
+            window.clearTimeout(chatErrorTimerRef.current);
+          }
+          chatErrorTimerRef.current = window.setTimeout(() => {
+            setChatError(null);
+            chatErrorTimerRef.current = null;
+          }, 3500);
+          return;
+        }
+
         const fatalBeforeJoin =
           !hasJoinedOnceRef.current &&
           (data.code === 'ROOM_NOT_FOUND' ||
@@ -483,6 +539,15 @@ export function useOnlineGame(): UseOnlineGameResult {
     (playerId: string) => send({ type: 'replace_disconnected_with_bot', playerId }),
     [send],
   );
+  const sendChatMessage = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      clearChatError();
+      send({ type: 'chat_send', text: trimmed });
+    },
+    [send, clearChatError],
+  );
 
   const playerId = room?.yourPlayerId ?? null;
   const isHost = Boolean(room && playerId && room.hostId === playerId);
@@ -548,5 +613,9 @@ export function useOnlineGame(): UseOnlineGameResult {
     removeDisconnected,
     startGame,
     replaceDisconnectedWithBot,
+    chatMessages,
+    chatError,
+    sendChatMessage,
+    clearChatError,
   };
 }

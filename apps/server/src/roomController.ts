@@ -1,5 +1,7 @@
 import {
   applyAction,
+  CHAT_HISTORY_LIMIT,
+  CHAT_MAX_LENGTH,
   createInitialState,
   DEFAULT_LOBBY_SETTINGS,
   getBotAction,
@@ -13,6 +15,7 @@ import {
   type AceChoice,
   type BotDifficulty,
   type CardId,
+  type ChatMessage,
   type EndConditionMode,
   type GameState,
   type LobbySettings,
@@ -37,6 +40,8 @@ export const BOT_TURN_MAX_MS = 1_000;
 export const DISCONNECTED_GRACE_MS = 5_000;
 export const DISCONNECTED_FIRST_TURN_FALLBACK_MS = 30_000;
 export const DISCONNECTED_AUTO_BOT_THRESHOLD = 2;
+export const CHAT_RATE_LIMIT_MAX_MESSAGES = 4;
+export const CHAT_RATE_LIMIT_WINDOW_MS = 4_000;
 
 const BOT_NAMES = [
   'Marco',
@@ -95,11 +100,15 @@ export interface RoomInternalState {
   nextNoticeSeq: number;
   scheduledTask: ScheduledTask | null;
   activeHumanTurn?: ActiveHumanTurn | null;
+  chatHistory?: ChatMessage[];
+  nextChatSeq?: number;
+  chatRateLimitByPlayer?: Record<string, number[]>;
 }
 
 export interface ControllerResult {
   broadcast: boolean;
   notices: RoomNotice[];
+  chatMessage?: ChatMessage;
   error?: { code: RoomErrorCode; message: string };
   joinedPlayerId?: string;
   supersededPlayerId?: string;
@@ -114,6 +123,17 @@ export interface RoomControllerOptions {
 function sanitizeNickname(raw: string): string {
   const cleaned = raw.trim().replace(/\s+/g, ' ').slice(0, 20);
   return cleaned.length > 0 ? cleaned : 'Ospite';
+}
+
+function sanitizeChatText(raw: string): string {
+  const normalized = raw.replace(/[\r\n\t]+/g, ' ').trim();
+  if (normalized.length <= CHAT_MAX_LENGTH) return normalized;
+  let end = CHAT_MAX_LENGTH;
+  const lastCode = normalized.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    end -= 1;
+  }
+  return normalized.slice(0, end).trimEnd();
 }
 
 function isValidDifficulty(val: unknown): val is BotDifficulty {
@@ -151,6 +171,9 @@ function createEmptyRoomState(roomCode: string): RoomInternalState {
     nextNoticeSeq: 1,
     scheduledTask: null,
     activeHumanTurn: null,
+    chatHistory: [],
+    nextChatSeq: 1,
+    chatRateLimitByPlayer: {},
   };
 }
 
@@ -195,6 +218,18 @@ export class RoomController {
           activeHumanTurn: savedState.activeHumanTurn
             ? { ...savedState.activeHumanTurn }
             : null,
+          chatHistory: Array.isArray(savedState.chatHistory)
+            ? savedState.chatHistory.slice(-CHAT_HISTORY_LIMIT).map((m) => ({ ...m }))
+            : [],
+          nextChatSeq: typeof savedState.nextChatSeq === 'number' ? savedState.nextChatSeq : 1,
+          chatRateLimitByPlayer: savedState.chatRateLimitByPlayer
+            ? Object.fromEntries(
+                Object.entries(savedState.chatRateLimitByPlayer).map(([k, arr]) => [
+                  k,
+                  Array.isArray(arr) ? [...arr] : [],
+                ]),
+              )
+            : {},
         }
       : createEmptyRoomState(roomCode);
   }
@@ -631,6 +666,9 @@ export class RoomController {
     if (this.state.status === 'LOBBY') {
       const wasHost = this.state.hostId === playerId;
       this.state.members = this.state.members.filter((m) => m.id !== playerId);
+      if (this.state.chatRateLimitByPlayer) {
+        delete this.state.chatRateLimitByPlayer[playerId];
+      }
       const notices: RoomNotice[] = [
         this.createNotice(`${member.name} ha lasciato la lobby.`, 'info'),
       ];
@@ -1161,6 +1199,71 @@ export class RoomController {
     return { broadcast: true, notices };
   }
 
+  public handleChatSend(senderId: string, rawText: unknown): ControllerResult {
+    if (!this.state.initialized) {
+      return emptyResult();
+    }
+
+    const member = this.findMember(senderId);
+    if (!member || member.isBot) {
+      return emptyResult();
+    }
+
+    if (typeof rawText !== 'string') {
+      return emptyResult();
+    }
+
+    const text = sanitizeChatText(rawText);
+    if (text.length === 0) {
+      return emptyResult();
+    }
+
+    const nowMs = this.now();
+    const rateMap = this.state.chatRateLimitByPlayer ?? (this.state.chatRateLimitByPlayer = {});
+    const recent = (rateMap[senderId] ?? []).filter(
+      (ts) => nowMs - ts < CHAT_RATE_LIMIT_WINDOW_MS,
+    );
+    if (recent.length >= CHAT_RATE_LIMIT_MAX_MESSAGES) {
+      rateMap[senderId] = recent;
+      return errorResult(
+        'CHAT_RATE_LIMITED',
+        'Stai inviando troppi messaggi. Attendi qualche secondo.',
+      );
+    }
+    recent.push(nowMs);
+    rateMap[senderId] = recent;
+
+    const gamePlayer =
+      this.state.status === 'PLAYING' && this.state.gameState
+        ? this.state.gameState.players.find((p) => p.id === senderId)
+        : undefined;
+    const isSpectator = Boolean(gamePlayer?.eliminated);
+
+    const nextSeq = this.state.nextChatSeq ?? 1;
+    this.state.nextChatSeq = nextSeq + 1;
+
+    const chatMessage: ChatMessage = {
+      id: `c_${nextSeq}`,
+      senderId: member.id,
+      senderName: member.name,
+      text,
+      timestamp: nowMs,
+      isSpectator,
+    };
+
+    const history = this.state.chatHistory ?? (this.state.chatHistory = []);
+    history.push(chatMessage);
+    if (history.length > CHAT_HISTORY_LIMIT) {
+      this.state.chatHistory = history.slice(-CHAT_HISTORY_LIMIT);
+    }
+
+    return {
+      broadcast: false,
+      notices: [],
+      chatMessage,
+    };
+  }
+
   /**
    * Executes the currently due scheduled server task (dealing, bot move, turn timeout,
    * blind reveal, trick auto-advance, or round summary safety timer) and immediately
@@ -1325,6 +1428,7 @@ export class RoomController {
       settings: cloneSettings(this.state.settings),
       members,
       gameView,
+      chatHistory: (this.state.chatHistory ?? []).map((m) => ({ ...m })),
       serverNowMs: this.now(),
       turnDeadlineMs: task?.kind === 'turn_timeout' ? task.dueAtMs : null,
       turnTotalMs: task?.kind === 'turn_timeout' ? task.durationMs : null,

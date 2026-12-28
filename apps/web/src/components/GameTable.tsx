@@ -29,6 +29,7 @@ import {
 } from '@scommessata/engine';
 import { CountdownRing, type TimerWindow } from './CountdownRing';
 import { PlayingCard } from './PlayingCard';
+import { ChatToggleButton, type RoomChatButtonControl } from './RoomChat';
 
 export interface OnlineTableMeta {
   roomCode: string;
@@ -36,10 +37,12 @@ export interface OnlineTableMeta {
   connectionStatus: 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
   membersById: Record<string, RoomMember>;
   trickPauseMode: TrickPauseMode;
+  hasTurnTimer: boolean;
   clockOffsetMs: number;
   turnTimer: TimerWindow | null;
   trickTimer: TimerWindow | null;
   notice: RoomNotice | null;
+  chat: RoomChatButtonControl;
   onDismissNotice: () => void;
   onReplaceDisconnectedWithBot: (playerId: string) => void;
 }
@@ -828,6 +831,14 @@ export function GameTable({
               </>
             )}
           </span>
+          {online && (
+            <ChatToggleButton
+              isOpen={online.chat.isOpen}
+              unreadCount={online.chat.unreadCount}
+              onToggle={online.chat.onToggle}
+              buttonRef={online.chat.buttonRef}
+            />
+          )}
           <button
             type="button"
             onClick={onOpenRules}
@@ -1107,54 +1118,65 @@ export function GameTable({
                   const topSeatPull =
                     polar.sin <= -0.95 ? (isMobile ? 1.5 : isShortLandscape ? 2 : 2.5) : 0;
                   const targetTop = 50 + (radii.ryCard - topSeatPull) * polar.sin;
+                  const entryX = Math.round(polar.cos * (isMobile ? 52 : 68));
+                  const entryY = Math.round(polar.sin * (isMobile ? 42 : 54));
 
                   return (
-                    <motion.div
+                    <div
                       key={`${played.playerId}_${played.card.id}`}
                       style={{
                         position: 'absolute',
                         left: `${targetLeft}%`,
                         top: `${targetTop}%`,
+                        transform: 'translate(-50%, -50%)',
                         zIndex: isWinner ? 25 : 12,
                       }}
-                      initial={{
-                        opacity: 0,
-                        x: `calc(-50% + ${Math.round(polar.cos * 80)}px)`,
-                        y: `calc(-50% + ${Math.round(polar.sin * 64)}px)`,
-                        scale: 0.65,
-                        rotate: rotation * 2,
-                      }}
-                      animate={{
-                        opacity: 1,
-                        x: '-50%',
-                        y: isWinner ? 'calc(-50% - 4px)' : '-50%',
-                        scale: isWinner ? (isCompactTrickTable ? 1.06 : 1.09) : 1,
-                        rotate: rotation,
-                      }}
-                      exit={{ opacity: 0, scale: 0.7 }}
-                      transition={{ type: 'spring', stiffness: 250, damping: 22 }}
-                      className="flex flex-col items-center gap-0.5 pointer-events-none"
+                      className="pointer-events-none"
                     >
-                      <PlayingCard
-                        card={played.card}
-                        size={useDenseTrickCards ? 'trick-dense' : 'trick'}
-                        aceChoice={played.aceChoice}
-                        highlightWinner={isWinner}
-                      />
-                      <span
-                        className={`font-bold rounded-full truncate shadow leading-tight ${
-                          useDenseTrickCards
-                            ? 'text-[8px] sm:text-[9px] px-1.5 py-[1px] max-w-[54px] sm:max-w-[66px]'
-                            : 'text-[9px] sm:text-[10px] px-1.5 py-0.5 max-w-[74px]'
-                        } ${
-                          isWinner
-                            ? 'bg-amber-400 text-amber-950 border border-amber-100'
-                            : 'bg-black/65 text-amber-50/90 border border-white/10'
-                        }`}
+                      <motion.div
+                        initial={{
+                          opacity: 0,
+                          x: entryX,
+                          y: entryY,
+                          scale: 0.72,
+                          rotate: rotation * 1.5,
+                        }}
+                        animate={{
+                          opacity: 1,
+                          x: 0,
+                          y: 0,
+                          scale: isWinner ? (isCompactTrickTable ? 1.06 : 1.09) : 1,
+                          rotate: rotation,
+                        }}
+                        exit={{
+                          opacity: 0,
+                          scale: 0.75,
+                          transition: { duration: 0.18, ease: 'easeIn' },
+                        }}
+                        transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                        className="flex flex-col items-center gap-0.5"
                       >
-                        {owner?.id === humanId ? 'Tu' : (owner?.name ?? '')}
-                      </span>
-                    </motion.div>
+                        <PlayingCard
+                          card={played.card}
+                          size={useDenseTrickCards ? 'trick-dense' : 'trick'}
+                          aceChoice={played.aceChoice}
+                          highlightWinner={isWinner}
+                        />
+                        <span
+                          className={`font-bold rounded-full truncate shadow leading-tight ${
+                            useDenseTrickCards
+                              ? 'text-[8px] sm:text-[9px] px-1.5 py-[1px] max-w-[54px] sm:max-w-[66px]'
+                              : 'text-[9px] sm:text-[10px] px-1.5 py-0.5 max-w-[74px]'
+                          } ${
+                            isWinner
+                              ? 'bg-amber-400 text-amber-950 border border-amber-100'
+                              : 'bg-black/65 text-amber-50/90 border border-white/10'
+                          }`}
+                        >
+                          {owner?.id === humanId ? 'Tu' : (owner?.name ?? '')}
+                        </span>
+                      </motion.div>
+                    </div>
                   );
                 })}
               </AnimatePresence>
@@ -1280,7 +1302,11 @@ export function GameTable({
           }`}
         >
           {/* Compact Info Strip */}
-          <div className="w-full flex items-center justify-between gap-2 text-[11px] sm:text-xs">
+          <div
+            className={`w-full flex items-center justify-between gap-2 text-[11px] sm:text-xs ${
+              online?.hasTurnTimer ? 'min-h-[34px] sm:min-h-0' : ''
+            }`}
+          >
             <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
               <span className="font-extrabold text-amber-50 truncate">{humanPlayer.name}</span>
               {isHumanDealer && (
@@ -1311,7 +1337,7 @@ export function GameTable({
                   deadlineMs={online.turnTimer.deadlineMs}
                   totalMs={online.turnTimer.totalMs}
                   clockOffsetMs={online.clockOffsetMs}
-                  size="md"
+                  size="sm"
                   urgentThresholdSec={5}
                   className="sm:hidden"
                   title="Il tuo tempo rimasto"
@@ -1481,7 +1507,11 @@ export function GameTable({
               <div className="hidden sm:block" aria-hidden="true" />
             </div>
           ) : (
-            <div className="py-3 text-xs text-amber-100/75 font-medium">
+            <div
+              className={`w-full flex items-center justify-center text-xs text-amber-100/75 font-medium ${
+                humanPlayer.eliminated ? 'py-3' : 'hand-dock-empty-slot'
+              }`}
+            >
               {humanPlayer.eliminated
                 ? 'Sei stato eliminato in questa partita.'
                 : 'Nessuna carta rimasta in mano.'}
