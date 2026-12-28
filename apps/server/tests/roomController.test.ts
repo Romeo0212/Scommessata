@@ -3,6 +3,7 @@ import { applyAction, createInitialState, type Card, type GameState } from '@sco
 import {
   BOT_TURN_MAX_MS,
   BOT_TURN_MIN_MS,
+  DISCONNECTED_FIRST_TURN_FALLBACK_MS,
   DISCONNECTED_GRACE_MS,
   RoomController,
   ROUND_SUMMARY_TIMEOUT_MS,
@@ -404,13 +405,17 @@ describe('RoomController', () => {
     expect(staleReady.broadcast).toBe(false);
   });
 
-  it('applies fast 5s grace timer when a player disconnects on their turn and auto-converts to bot after 2 consecutive missed turns while preserving reconnect', () => {
+  it('uses safety fallback on 1st disconnected turn when turn timer is disabled, then 5s grace and temporary bot on 2nd consecutive turn while preserving reconnect', () => {
     const clock = createClock(300_000);
     const ctrl = new RoomController('GRC22', null, { now: clock.now, rng: () => 0.01 });
     const p1 = ctrl.handleJoin({ sessionToken: 'tok_1', nickname: 'Alice', intent: 'create' }).joinedPlayerId!;
     const p2 = ctrl.handleJoin({ sessionToken: 'tok_2', nickname: 'Bob', intent: 'join' }).joinedPlayerId!;
-    // Turn timer disabled ("Nessuno"), yet disconnected player still gets 5s grace timer
-    ctrl.handleUpdateSettings(p1, { turnTimerSeconds: null, trickPauseMode: '3s' });
+    // Turn timer disabled ("Nessuno"), with custom lobby botDifficulty='hard'
+    ctrl.handleUpdateSettings(p1, {
+      turnTimerSeconds: null,
+      trickPauseMode: '3s',
+      botDifficulty: 'hard',
+    });
     ctrl.handleStartGame(p1);
     clock.advance(700);
     ctrl.handleAlarm(); // FINISH_DEALING -> p2 leads (rng 0.01 => p1 is dealer)
@@ -418,36 +423,118 @@ describe('RoomController', () => {
     expect(ctrl.getSnapshotForPlayer(p1)!.gameView!.turnPlayerId).toBe(p2);
     expect(ctrl.getNextAlarmMs()).toBeNull(); // no timer while connected
 
-    // Bob disconnects on his turn -> 5s grace timer armed immediately
+    // Bob disconnects on his 1st turn -> safety fallback timeout (not 5s) armed immediately
     ctrl.handleDisconnect(p2);
-    const graceDeadline = ctrl.getSnapshotForPlayer(p1)!.turnDeadlineMs!;
-    expect(graceDeadline - clock.now()).toBe(DISCONNECTED_GRACE_MS);
-    expect(ctrl.getSnapshotForPlayer(p1)!.turnTotalMs).toBe(DISCONNECTED_GRACE_MS);
+    const fallbackDeadline = ctrl.getSnapshotForPlayer(p1)!.turnDeadlineMs!;
+    expect(fallbackDeadline - clock.now()).toBe(DISCONNECTED_FIRST_TURN_FALLBACK_MS);
+    expect(ctrl.getSnapshotForPlayer(p1)!.turnTotalMs).toBe(DISCONNECTED_FIRST_TURN_FALLBACK_MS);
 
-    // Missed turn 1/2 -> auto move plays, Bob still marked Disconnesso (not yet converted)
-    clock.set(graceDeadline);
+    // Missed turn 1/2 -> auto move plays, consecutiveDisconnectedTimeouts=1, Bob still human
+    clock.set(fallbackDeadline);
     const miss1 = ctrl.handleAlarm();
     expect(miss1.notices.some((n) => n.message.includes('1/2'))).toBe(true);
-    expect(ctrl.getSnapshotForPlayer(p1)!.members.find((m) => m.id === p2)!.isBot).toBe(false);
+    const bobAfterMiss1 = ctrl.getState().members.find((m) => m.id === p2)!;
+    expect(bobAfterMiss1.isBot).toBe(false);
+    expect(bobAfterMiss1.consecutiveDisconnectedTimeouts).toBe(1);
+    expect(bobAfterMiss1.sessionToken).toBe('tok_2');
 
     // Alice bids so turn returns to Bob for trick 1 play
     const validAliceBid = ctrl.getSnapshotForPlayer(p1)!.gameView!.validBids[0];
     ctrl.handleSubmitBid(p1, validAliceBid);
     expect(ctrl.getSnapshotForPlayer(p1)!.gameView!.turnPlayerId).toBe(p2);
 
-    // Missed turn 2/2 -> auto move plays AND Bob is auto-converted into a bot
+    // 2nd consecutive disconnected turn -> short 5s grace timer applies
     const graceDeadline2 = ctrl.getSnapshotForPlayer(p1)!.turnDeadlineMs!;
     expect(graceDeadline2 - clock.now()).toBe(DISCONNECTED_GRACE_MS);
+    expect(ctrl.getSnapshotForPlayer(p1)!.turnTotalMs).toBe(DISCONNECTED_GRACE_MS);
+
+    // Missed turn 2/2 -> auto move plays AND Bob is auto-converted into a temporary bot with lobby difficulty & intact sessionToken
     clock.set(graceDeadline2);
     const miss2 = ctrl.handleAlarm();
     expect(miss2.notices.some((n) => n.kind === 'warning')).toBe(true);
-    expect(ctrl.getSnapshotForPlayer(p1)!.members.find((m) => m.id === p2)!.isBot).toBe(true);
+    const bobAsBot = ctrl.getState().members.find((m) => m.id === p2)!;
+    expect(bobAsBot.isBot).toBe(true);
+    expect(bobAsBot.replacedByBot).toBe(true);
+    expect(bobAsBot.botDifficulty).toBe('hard');
+    expect(bobAsBot.sessionToken).toBe('tok_2');
+    expect(ctrl.getState().gameState!.players.find((p) => p.id === p2)!.botDifficulty).toBe('hard');
 
-    // Bob later reconnects via sessionToken -> reclaims human seat seamlessly!
+    // Bob later reconnects via sessionToken -> reclaims human seat and resets consecutiveDisconnectedTimeouts
     const rejoin = ctrl.handleJoin({ sessionToken: 'tok_2', nickname: 'Bob', intent: 'join' });
     expect(rejoin.joinedPlayerId).toBe(p2);
-    expect(ctrl.getSnapshotForPlayer(p1)!.members.find((m) => m.id === p2)!.isBot).toBe(false);
-    expect(ctrl.getSnapshotForPlayer(p1)!.members.find((m) => m.id === p2)!.connected).toBe(true);
+    const bobRestored = ctrl.getState().members.find((m) => m.id === p2)!;
+    expect(bobRestored.isBot).toBe(false);
+    expect(bobRestored.replacedByBot).toBe(false);
+    expect(bobRestored.connected).toBe(true);
+    expect(bobRestored.consecutiveDisconnectedTimeouts).toBe(0);
+    expect(ctrl.getState().gameState!.players.find((p) => p.id === p2)!.isBot).toBe(false);
+  });
+
+  it('keeps full configured turn timer on 1st disconnected turn, uses 5s grace on 2nd consecutive turn, and resets counter on reconnect', () => {
+    const clock = createClock(400_000);
+    const ctrl = new RoomController('TMR22', null, { now: clock.now, rng: () => 0.01 });
+    const p1 = ctrl.handleJoin({ sessionToken: 'tok_1', nickname: 'Alice', intent: 'create' }).joinedPlayerId!;
+    const p2 = ctrl.handleJoin({ sessionToken: 'tok_2', nickname: 'Bob', intent: 'join' }).joinedPlayerId!;
+    ctrl.handleUpdateSettings(p1, {
+      turnTimerSeconds: 30,
+      trickPauseMode: '3s',
+      botDifficulty: 'easy',
+    });
+    ctrl.handleStartGame(p1);
+    clock.advance(700);
+    ctrl.handleAlarm(); // FINISH_DEALING -> p2 leads (rng 0.01 => p1 is dealer)
+
+    expect(ctrl.getSnapshotForPlayer(p1)!.gameView!.turnPlayerId).toBe(p2);
+    const firstTurnDeadline = ctrl.getSnapshotForPlayer(p1)!.turnDeadlineMs!;
+    expect(firstTurnDeadline - clock.now()).toBe(30_000);
+
+    // Bob disconnects 5s into his 1st turn -> keeps full 30s turn deadline (25s remaining), NOT cut to 5s
+    clock.advance(5_000);
+    ctrl.handleDisconnect(p2);
+    const snapAfterDisc = ctrl.getSnapshotForPlayer(p1)!;
+    expect(snapAfterDisc.turnDeadlineMs).toBe(firstTurnDeadline);
+    expect(snapAfterDisc.turnDeadlineMs! - clock.now()).toBe(25_000);
+    expect(snapAfterDisc.turnTotalMs).toBe(30_000);
+
+    // 5s later (still 20s left on turn), alarm must NOT fire yet
+    clock.advance(5_000);
+    expect(ctrl.handleAlarm().broadcast).toBe(false);
+
+    // Expire the full 30s turn while still disconnected -> auto-move and consecutiveDisconnectedTimeouts = 1
+    clock.set(firstTurnDeadline);
+    const miss1 = ctrl.handleAlarm();
+    expect(miss1.notices.some((n) => n.message.includes('1/2'))).toBe(true);
+    expect(ctrl.getState().members.find((m) => m.id === p2)!.consecutiveDisconnectedTimeouts).toBe(1);
+    expect(ctrl.getState().members.find((m) => m.id === p2)!.isBot).toBe(false);
+
+    // Alice bids -> 2nd consecutive disconnected turn for Bob starts
+    const validAliceBid = ctrl.getSnapshotForPlayer(p1)!.gameView!.validBids[0];
+    ctrl.handleSubmitBid(p1, validAliceBid);
+    expect(ctrl.getSnapshotForPlayer(p1)!.gameView!.turnPlayerId).toBe(p2);
+
+    // 2nd consecutive disconnected turn uses 5s grace timer instead of 30s
+    const secondTurnSnap = ctrl.getSnapshotForPlayer(p1)!;
+    expect(secondTurnSnap.turnDeadlineMs! - clock.now()).toBe(DISCONNECTED_GRACE_MS);
+    expect(secondTurnSnap.turnTotalMs).toBe(DISCONNECTED_GRACE_MS);
+
+    // Expire 5s grace -> auto-move and temporary bot conversion with sessionToken intact and lobby botDifficulty
+    clock.set(secondTurnSnap.turnDeadlineMs!);
+    const miss2 = ctrl.handleAlarm();
+    expect(miss2.notices.some((n) => n.kind === 'warning')).toBe(true);
+    const bobBot = ctrl.getState().members.find((m) => m.id === p2)!;
+    expect(bobBot.isBot).toBe(true);
+    expect(bobBot.replacedByBot).toBe(true);
+    expect(bobBot.botDifficulty).toBe('easy');
+    expect(bobBot.sessionToken).toBe('tok_2');
+
+    // Bob reconnects -> restored to human and consecutiveDisconnectedTimeouts reset to 0
+    const rejoin = ctrl.handleJoin({ sessionToken: 'tok_2', nickname: 'Bob', intent: 'join' });
+    expect(rejoin.joinedPlayerId).toBe(p2);
+    const bobHuman = ctrl.getState().members.find((m) => m.id === p2)!;
+    expect(bobHuman.isBot).toBe(false);
+    expect(bobHuman.replacedByBot).toBe(false);
+    expect(bobHuman.connected).toBe(true);
+    expect(bobHuman.consecutiveDisconnectedTimeouts).toBe(0);
   });
 
   it('converts a player who explicitly clicks leave_room mid-game immediately into a bot and supports per-bot difficulty in lobby', () => {
@@ -493,10 +580,12 @@ describe('RoomController', () => {
     expect(ctrl.getSnapshotForPlayer(p2)!.turnTotalMs).toBe(20_000);
 
     // 8 seconds pass into Bob's turn (12s remaining) -> Bob refreshes (disconnects)
+    // On 1st disconnection with configured turn timer, originalDeadline is preserved (NOT cut to 5s)
     clock.advance(8_000);
     ctrl.handleDisconnect(p2);
     const disconnectedSnap = ctrl.getSnapshotForPlayer(p1)!;
-    expect(disconnectedSnap.turnDeadlineMs).toBe(clock.now() + DISCONNECTED_GRACE_MS);
+    expect(disconnectedSnap.turnDeadlineMs).toBe(originalDeadline);
+    expect(disconnectedSnap.turnTotalMs).toBe(20_000);
 
     // 2 seconds later (10s elapsed total, 10s left on original deadline), Bob reconnects
     clock.advance(2_000);

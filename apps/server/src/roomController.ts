@@ -35,6 +35,7 @@ export const DEALING_DELAY_BLIND_MS = 750;
 export const BOT_TURN_MIN_MS = 700;
 export const BOT_TURN_MAX_MS = 1_000;
 export const DISCONNECTED_GRACE_MS = 5_000;
+export const DISCONNECTED_FIRST_TURN_FALLBACK_MS = 30_000;
 export const DISCONNECTED_AUTO_BOT_THRESHOLD = 2;
 
 const BOT_NAMES = [
@@ -382,22 +383,43 @@ export class RoomController {
           const baseTotalMs = preservedHumanTurn?.baseTurnTotalMs ?? configuredMs;
 
           if (member && !member.connected) {
-            // Fast grace timer for a disconnected player without losing baseTurnDeadlineAt
-            const graceDeadlineAt = nowMs + DISCONNECTED_GRACE_MS;
-            const dueAtMs =
-              baseDeadlineAt !== null
-                ? Math.min(baseDeadlineAt, graceDeadlineAt)
-                : graceDeadlineAt;
-            const isCappedByGrace = baseDeadlineAt === null || graceDeadlineAt < baseDeadlineAt;
-            const durationMs = isCappedByGrace
-              ? DISCONNECTED_GRACE_MS
-              : (baseTotalMs ?? DISCONNECTED_GRACE_MS);
-            candidates.push({
-              kind: 'turn_timeout',
-              dueAtMs,
-              durationMs,
-              actingPlayerId: actingPlayer.id,
-            });
+            const missed = member.consecutiveDisconnectedTimeouts ?? 0;
+            if (missed === 0) {
+              // 1st disconnected turn: preserve normal turn timer if configured,
+              // or apply a safety fallback timeout when turn timer is disabled ("Nessuno").
+              if (baseDeadlineAt !== null) {
+                candidates.push({
+                  kind: 'turn_timeout',
+                  dueAtMs: baseDeadlineAt,
+                  durationMs: baseTotalMs ?? configuredMs ?? 0,
+                  actingPlayerId: actingPlayer.id,
+                });
+              } else {
+                candidates.push({
+                  kind: 'turn_timeout',
+                  dueAtMs: nowMs + DISCONNECTED_FIRST_TURN_FALLBACK_MS,
+                  durationMs: DISCONNECTED_FIRST_TURN_FALLBACK_MS,
+                  actingPlayerId: actingPlayer.id,
+                });
+              }
+            } else {
+              // 2nd+ consecutive disconnected turn: short grace timer without losing baseTurnDeadlineAt
+              const graceDeadlineAt = nowMs + DISCONNECTED_GRACE_MS;
+              const dueAtMs =
+                baseDeadlineAt !== null
+                  ? Math.min(baseDeadlineAt, graceDeadlineAt)
+                  : graceDeadlineAt;
+              const isCappedByGrace = baseDeadlineAt === null || graceDeadlineAt < baseDeadlineAt;
+              const durationMs = isCappedByGrace
+                ? DISCONNECTED_GRACE_MS
+                : (baseTotalMs ?? DISCONNECTED_GRACE_MS);
+              candidates.push({
+                kind: 'turn_timeout',
+                dueAtMs,
+                durationMs,
+                actingPlayerId: actingPlayer.id,
+              });
+            }
           } else if (baseDeadlineAt !== null) {
             candidates.push({
               kind: 'turn_timeout',
@@ -592,7 +614,7 @@ export class RoomController {
       if (this.state.gameState.phase === 'ROUND_SUMMARY') {
         this.tryAdvanceRoundIfReady(notices);
       } else if (this.getCurrentActingPlayerId() === playerId) {
-        // Immediately arm the fast grace timer for the disconnected player
+        // Re-evaluate turn timer (preserve normal timer, or arm fallback / short grace timer)
         this.scheduleNextTask();
       }
     }
