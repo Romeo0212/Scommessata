@@ -31,6 +31,7 @@ export function getPlayerView(state: GameState, viewerPlayerId: string): PlayerV
       ...(player.botDifficulty ? { botDifficulty: player.botDifficulty } : {}),
       lives: player.lives,
       eliminated: player.eliminated,
+      eliminatedAtRound: player.eliminatedAtRound ?? null,
       cardCount: player.hand.length,
       visibleHand: showCards ? [...player.hand] : player.hand.map(() => null),
       bid: player.bid,

@@ -49,6 +49,7 @@ export interface PlayerState {
   botDifficulty?: BotDifficulty;
   lives: number;
   eliminated: boolean;
+  eliminatedAtRound: number | null;
   hand: Card[];
   bid: number | null;
   tricksWon: number;
@@ -111,6 +112,7 @@ export interface PlayerViewEntry {
   botDifficulty?: BotDifficulty;
   lives: number;
   eliminated: boolean;
+  eliminatedAtRound: number | null;
   cardCount: number;
   visibleHand: Array<Card | null>;
   bid: number | null;

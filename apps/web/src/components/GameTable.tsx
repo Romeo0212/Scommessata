@@ -77,7 +77,11 @@ interface TableRadii {
  * Both rings share the exact same polar angle per player:
  *   angleDeg = 90 + (i * 360) / totalPlayers  (i = 0 is human at 6 o'clock, clockwise).
  */
-function getTableRadii(totalPlayers: number, isMobile: boolean): TableRadii {
+function getTableRadii(
+  totalPlayers: number,
+  isMobile: boolean,
+  isShortLandscape: boolean,
+): TableRadii {
   if (isMobile) {
     if (totalPlayers >= 7) {
       return { rxSeat: 51.5, rySeat: 55, rxCard: 32, ryCard: 29 };
@@ -91,12 +95,26 @@ function getTableRadii(totalPlayers: number, isMobile: boolean): TableRadii {
     return { rxSeat: 51.5, rySeat: 55, rxCard: 31, ryCard: 25 };
   }
 
-  // Desktop (>= 640px) — true horizontal oval
+  // Landscape tablet / compact-height desktop (>= 640px wide, <= 760px tall)
+  if (isShortLandscape) {
+    if (totalPlayers >= 7) {
+      return { rxSeat: 53.5, rySeat: 53.5, rxCard: 36, ryCard: 26 };
+    }
+    if (totalPlayers === 6) {
+      return { rxSeat: 53.5, rySeat: 53.5, rxCard: 35, ryCard: 26.5 };
+    }
+    if (totalPlayers === 5) {
+      return { rxSeat: 53.5, rySeat: 53.5, rxCard: 34, ryCard: 26.5 };
+    }
+    return { rxSeat: 53.5, rySeat: 53.5, rxCard: 33, ryCard: 25 };
+  }
+
+  // Standard Desktop (>= 640px, > 760px tall) — true horizontal oval
   if (totalPlayers >= 7) {
-    return { rxSeat: 53.5, rySeat: 55, rxCard: 36, ryCard: 29 };
+    return { rxSeat: 53.5, rySeat: 55, rxCard: 36, ryCard: 28.5 };
   }
   if (totalPlayers === 6) {
-    return { rxSeat: 53.5, rySeat: 55, rxCard: 35, ryCard: 29.5 };
+    return { rxSeat: 53.5, rySeat: 55, rxCard: 35, ryCard: 29 };
   }
   if (totalPlayers === 5) {
     return { rxSeat: 53.5, rySeat: 55, rxCard: 34, ryCard: 29 };
@@ -104,20 +122,35 @@ function getTableRadii(totalPlayers: number, isMobile: boolean): TableRadii {
   return { rxSeat: 53.5, rySeat: 55, rxCard: 33, ryCard: 25.5 };
 }
 
-function useIsMobileViewport(): boolean {
-  const [isMobile, setIsMobile] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(max-width: 639px)').matches : false,
-  );
+function useViewportLayout(): { isMobile: boolean; isShortLandscape: boolean } {
+  const [layout, setLayout] = useState(() => {
+    if (typeof window === 'undefined') {
+      return { isMobile: false, isShortLandscape: false };
+    }
+    return {
+      isMobile: window.matchMedia('(max-width: 639px)').matches,
+      isShortLandscape: window.matchMedia('(min-width: 640px) and (max-height: 760px)').matches,
+    };
+  });
 
   useEffect(() => {
-    const mq = window.matchMedia('(max-width: 639px)');
-    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
-    setIsMobile(mq.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
+    const mobileMq = window.matchMedia('(max-width: 639px)');
+    const shortMq = window.matchMedia('(min-width: 640px) and (max-height: 760px)');
+    const update = () =>
+      setLayout({
+        isMobile: mobileMq.matches,
+        isShortLandscape: shortMq.matches,
+      });
+    update();
+    mobileMq.addEventListener('change', update);
+    shortMq.addEventListener('change', update);
+    return () => {
+      mobileMq.removeEventListener('change', update);
+      shortMq.removeEventListener('change', update);
+    };
   }, []);
 
-  return isMobile;
+  return layout;
 }
 
 /** Deterministic micro-rotation in [-4°, +4°] for physical card placement feel. */
@@ -172,6 +205,7 @@ function OpponentSeat({
   isTrickWinner,
   isBlindRound,
   isSpectator,
+  spectatorDense,
   dense,
   isMobile,
   isOnline,
@@ -188,6 +222,7 @@ function OpponentSeat({
   isTrickWinner: boolean;
   isBlindRound: boolean;
   isSpectator: boolean;
+  spectatorDense: boolean;
   dense: boolean;
   isMobile?: boolean;
   isOnline?: boolean;
@@ -198,14 +233,19 @@ function OpponentSeat({
   onReplaceWithBot?: () => void;
 }) {
   const showOpenCards = isBlindRound || isSpectator;
+  const showSpectatorHand = isSpectator && !isBlindRound && !player.eliminated && player.cardCount > 0;
   const miniCardLimit = Math.min(player.cardCount, 5);
 
   return (
     <div
       className={`relative flex flex-col items-center gap-0.5 sm:gap-1 rounded-2xl border backdrop-blur-md transition-all ${
-        dense
-          ? 'px-1.5 py-0.5 sm:px-2.5 sm:py-1.5 min-w-[60px] sm:min-w-[90px] max-w-[78px] sm:max-w-[116px]'
-          : 'px-1.5 py-1 sm:px-3 sm:py-2 min-w-[70px] sm:min-w-[104px] max-w-[88px] sm:max-w-[132px]'
+        showSpectatorHand
+          ? spectatorDense
+            ? 'px-1.5 py-1 sm:px-2 sm:py-1.5 w-max min-w-[68px] sm:min-w-[96px]'
+            : 'px-2 py-1 sm:px-2.5 sm:py-1.5 w-max min-w-[78px] sm:min-w-[116px]'
+          : dense
+            ? 'px-1.5 py-0.5 sm:px-2.5 sm:py-1.5 min-w-[60px] sm:min-w-[90px] max-w-[78px] sm:max-w-[116px]'
+            : 'px-1.5 py-1 sm:px-3 sm:py-2 min-w-[70px] sm:min-w-[104px] max-w-[88px] sm:max-w-[132px]'
       } ${
         player.eliminated
           ? 'bg-black/45 border-white/10 opacity-50'
@@ -241,7 +281,11 @@ function OpponentSeat({
       )}
 
       {/* Name */}
-      <p className="w-full text-center text-[10px] sm:text-xs font-bold text-amber-50 truncate leading-tight flex items-center justify-center gap-0.5">
+      <p
+        className={`w-full text-center text-[10px] sm:text-xs font-bold text-amber-50 truncate leading-tight flex items-center justify-center gap-0.5 ${
+          showSpectatorHand ? 'max-w-[88px] sm:max-w-[144px]' : ''
+        }`}
+      >
         {isOnline && player.isBot && (
           <>
             <Bot aria-hidden="true" className="w-2.5 h-2.5 text-emerald-300 shrink-0" />
@@ -326,14 +370,30 @@ function OpponentSeat({
 
       {/* Cards preview */}
       {!player.eliminated && player.cardCount > 0 && (
-        <div className="flex items-center justify-center -space-x-2.5 sm:-space-x-2 pt-0.5">
+        <div
+          className={
+            showSpectatorHand
+              ? spectatorDense
+                ? 'flex flex-wrap sm:flex-nowrap items-center justify-center gap-[2px] sm:gap-[3px] pt-0.5 max-w-[68px] sm:max-w-none'
+                : 'flex flex-wrap sm:flex-nowrap items-center justify-center gap-[3px] sm:gap-0.5 md:gap-1 pt-0.5 max-w-[78px] sm:max-w-none'
+              : isBlindRound
+                ? 'flex items-center justify-center pt-0.5'
+                : 'flex items-center justify-center -space-x-2.5 sm:-space-x-2 pt-0.5'
+          }
+        >
           {showOpenCards ? (
             player.visibleHand.slice(0, miniCardLimit).map((card, i) => (
               <PlayingCard
                 key={card ? card.id : `hidden_${player.id}_${i}`}
                 card={card}
                 faceDown={card === null}
-                size={isBlindRound ? 'opp-blind' : 'opp-mini'}
+                size={
+                  isBlindRound
+                    ? 'opp-blind'
+                    : spectatorDense
+                      ? 'opp-spectator-dense'
+                      : 'opp-spectator'
+                }
               />
             ))
           ) : (
@@ -446,7 +506,7 @@ export function GameTable({
   const lastNoticeIdRef = useRef<string | null>(null);
   const lastSkipToastRef = useRef<string | null>(null);
   const prevConnStatusRef = useRef<OnlineTableMeta['connectionStatus'] | null>(null);
-  const isMobile = useIsMobileViewport();
+  const { isMobile, isShortLandscape } = useViewportLayout();
 
   const humanPlayer = view.players.find((p) => p.id === humanId)!;
   const dealer = view.players.find((p) => p.seatIndex === view.dealerSeatIndex);
@@ -690,10 +750,12 @@ export function GameTable({
     (view.phase === 'DEALING' || view.phase === 'BIDDING') &&
     !view.isSpectator;
 
+  const activeOpponentsCount = orderedOpponents.filter((p) => !p.eliminated).length;
+  const spectatorDense = activeOpponentsCount >= 5;
   const isDenseTable = orderedOpponents.length >= 5;
   const useDenseTrickCards = totalPlayers >= 6;
   const isCompactTrickTable = totalPlayers >= 7;
-  const radii = getTableRadii(totalPlayers, isMobile);
+  const radii = getTableRadii(totalPlayers, isMobile, isShortLandscape);
   const bidOptionsCount = view.cardsInRound + 1;
   const useMobileBidGrid = bidOptionsCount >= 5;
 
@@ -831,16 +893,24 @@ export function GameTable({
 
       {/* Floating Spectator Badge (last_standing) */}
       {view.isSpectator && (
-        <div className="fixed top-12 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-950/90 border border-sky-400/40 text-sky-100 text-[11px] font-semibold shadow-lg">
+        <div className="fixed top-11 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-950/90 border border-sky-400/40 text-sky-100 text-[11px] font-semibold shadow-lg">
           <Eye aria-hidden="true" className="w-3.5 h-3.5 text-sky-300" />
           Modalità spettatore · Carte scoperte
         </div>
       )}
 
       {/* Oval Table Stage — Pure Polar Clockwise Layout */}
-      <main className="relative flex-1 min-h-0 flex items-center justify-center my-0.5 sm:my-1">
+      <main
+        className={`relative flex-1 min-h-0 flex items-center justify-center my-0.5 sm:my-1 ${
+          view.isSpectator ? 'pt-6 sm:pt-7' : ''
+        }`}
+      >
         {/* Oval Table + Perimeter Seats Wrapper (shared coordinate space so seats hug the wood rail) */}
-        <div className="relative w-[74%] sm:w-[76%] md:w-[72%] h-[74%] sm:h-[76%] mt-2.5 sm:mt-0 max-w-[780px] max-h-[450px]">
+        <div
+          className={`relative w-[74%] sm:w-[76%] md:w-[72%] ${
+            isShortLandscape ? 'h-[72%] mt-3' : 'h-[74%] sm:h-[76%] mt-2.5 sm:mt-0'
+          } max-w-[780px] max-h-[450px]`}
+        >
           {/* Oval Wooden-Bezel Table */}
           <div className="table-wood-rail relative w-full h-full rounded-[46%] sm:rounded-[50%] transition-shadow">
             <div className="table-felt-surface w-full h-full rounded-[44%] sm:rounded-[50%] flex items-center justify-center">
@@ -1034,7 +1104,9 @@ export function GameTable({
                     `${played.playerId}_${played.card.id}_${view.trickNumber}`,
                   );
                   const targetLeft = 50 + radii.rxCard * polar.cos;
-                  const targetTop = 50 + radii.ryCard * polar.sin;
+                  const topSeatPull =
+                    polar.sin <= -0.95 ? (isMobile ? 1.5 : isShortLandscape ? 2 : 2.5) : 0;
+                  const targetTop = 50 + (radii.ryCard - topSeatPull) * polar.sin;
 
                   return (
                     <motion.div
@@ -1153,6 +1225,8 @@ export function GameTable({
             const polar = playerPolarMap.get(player.id) ?? { cos: 0, sin: -1 };
             const seatLeft = 50 + radii.rxSeat * polar.cos;
             const seatTop = 50 + radii.rySeat * polar.sin;
+            const seatTranslateY =
+              polar.sin < 0 ? -50 + polar.sin * (isShortLandscape ? 14 : 10) : -50;
             const member = online?.membersById[player.id];
             const isDisconnected = Boolean(online && member && !member.isBot && !member.connected);
             const canReplaceWithBot = Boolean(online?.isHost && isDisconnected);
@@ -1164,7 +1238,7 @@ export function GameTable({
                   position: 'absolute',
                   left: `${seatLeft}%`,
                   top: `${seatTop}%`,
-                  transform: 'translate(-50%, -50%)',
+                  transform: `translate(-50%, ${seatTranslateY.toFixed(1)}%)`,
                   zIndex: isOpponentActiveTurn ? 26 : 18,
                 }}
               >
@@ -1176,6 +1250,7 @@ export function GameTable({
                   isTrickWinner={view.trickWinnerId === player.id}
                   isBlindRound={view.isBlindRound}
                   isSpectator={view.isSpectator}
+                  spectatorDense={spectatorDense}
                   dense={isDenseTable}
                   isMobile={isMobile}
                   isOnline={Boolean(online)}

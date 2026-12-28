@@ -1033,8 +1033,13 @@ export class RoomController {
     }
 
     this.state.gameState = applyAction(game, { type: 'ADVANCE_AFTER_TRICK' }, this.rng);
+    const notices: RoomNotice[] = [];
+    if (this.state.gameState.phase === 'GAME_OVER') {
+      this.state.readyHumanIds = [];
+      notices.push(this.createNotice('Partita terminata!', 'info'));
+    }
     this.scheduleNextTask();
-    return { broadcast: true, notices: [] };
+    return { broadcast: true, notices };
   }
 
   /**
@@ -1173,6 +1178,10 @@ export class RoomController {
       case 'trick_advance': {
         if (game.phase === 'TRICK_RESULT') {
           this.state.gameState = applyAction(game, { type: 'ADVANCE_AFTER_TRICK' }, this.rng);
+          if (this.state.gameState.phase === 'GAME_OVER') {
+            this.state.readyHumanIds = [];
+            notices.push(this.createNotice('Partita terminata!', 'info'));
+          }
         }
         break;
       }

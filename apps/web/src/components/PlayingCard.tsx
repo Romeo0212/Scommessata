@@ -20,6 +20,8 @@ export type CardSize =
   | 'trick-dense'
   | 'blind'
   | 'opp-blind'
+  | 'opp-spectator'
+  | 'opp-spectator-dense'
   | 'opp-mini';
 
 const SIZE_CLASSES: Record<
@@ -98,6 +100,22 @@ const SIZE_CLASSES: Record<
     label: 'hidden',
     pad: 'p-0.5',
   },
+  'opp-spectator': {
+    box: 'card-size-opp-spectator rounded-[6px] sm:rounded-md',
+    rank: 'text-[11px] sm:text-[13px] md:text-sm',
+    suitSm: 'w-2.5 h-2.5',
+    suitLg: 'w-4 h-4 sm:w-5 sm:h-5 md:w-[22px] md:h-[22px]',
+    label: 'hidden',
+    pad: 'p-[2px] sm:p-0.5',
+  },
+  'opp-spectator-dense': {
+    box: 'card-size-opp-spectator-dense rounded-[5px]',
+    rank: 'text-[10px] sm:text-[11px]',
+    suitSm: 'w-2 h-2',
+    suitLg: 'w-3.5 h-3.5 sm:w-4 sm:h-4',
+    label: 'hidden',
+    pad: 'p-[2px]',
+  },
   'opp-mini': {
     box: 'card-size-opp-mini rounded-[4px]',
     rank: 'text-[8px]',
@@ -129,6 +147,34 @@ function CardFaceContent({ card, size }: { card: Card; size: CardSize }) {
         draggable={false}
         className="w-full h-full object-cover rounded-[inherit] select-none"
       />
+    );
+  }
+
+  if (size === 'opp-spectator' || size === 'opp-spectator-dense') {
+    return (
+      <div
+        aria-hidden="true"
+        className={`relative w-full h-full rounded-[inherit] parchment-card flex flex-col items-center justify-between ${s.pad} select-none border ${
+          aceDenari ? 'border-amber-500 ring-1 ring-amber-400/50' : 'border-stone-400/85'
+        }`}
+      >
+        <div
+          className="pointer-events-none absolute inset-[1.5px] rounded-[inherit] border opacity-35"
+          style={{ borderColor: aceDenari ? '#d97706' : meta.primaryColor }}
+        />
+        <span
+          className={`relative font-black tracking-tight leading-none pt-[1px] ${s.rank}`}
+          style={{ color: meta.primaryColor }}
+        >
+          {VALUE_SHORT[card.value]}
+        </span>
+        <div
+          className="relative rounded-full p-[2px] flex items-center justify-center my-auto"
+          style={{ backgroundColor: meta.bgTint }}
+        >
+          <SuitIcon suit={card.suit} className={s.suitLg} />
+        </div>
+      </div>
     );
   }
 

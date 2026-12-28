@@ -524,4 +524,50 @@ describe('RoomController', () => {
     expect(lateRejoin.notices.some((n) => n.kind === 'timeout')).toBe(true);
     expect(ctrl.getSnapshotForPlayer(p2)!.gameView!.players.find((p) => p.id === p2)!.bid).not.toBeNull();
   });
+
+  it('transitions directly from TRICK_RESULT to GAME_OVER without stopping on ROUND_SUMMARY or scheduling a 15s timer', () => {
+    const clock = createClock(600_000);
+    const ctrl = new RoomController('END99', null, { now: clock.now, rng: () => 0.2 });
+    const p1 = ctrl.handleJoin({ sessionToken: 'tok_1', nickname: 'Alice', intent: 'create' }).joinedPlayerId!;
+    const p2 = ctrl.handleJoin({ sessionToken: 'tok_2', nickname: 'Bob', intent: 'join' }).joinedPlayerId!;
+    ctrl.handleUpdateSettings(p1, {
+      initialLives: 2,
+      endMode: 'last_standing',
+      trickPauseMode: '3s',
+    });
+    ctrl.handleStartGame(p1);
+
+    const g = ctrl.getState().gameState!;
+    injectGameState(ctrl, {
+      ...g,
+      phase: 'TRICK_RESULT',
+      roundNumber: 3,
+      cardsInRound: 1,
+      trickNumber: 1,
+      trickWinnerId: p1,
+      players: g.players.map((p) =>
+        p.id === p1
+          ? { ...p, bid: 1, tricksWon: 1, lives: 2, hand: [] }
+          : { ...p, bid: 2, tricksWon: 0, lives: 2, hand: [] },
+      ),
+    });
+    ctrl.getState().scheduledTask = {
+      kind: 'trick_advance',
+      dueAtMs: clock.now() + 3_000,
+      durationMs: 3_000,
+    };
+
+    clock.advance(3_000);
+    const res = ctrl.handleAlarm();
+    expect(res.broadcast).toBe(true);
+    expect(res.notices.some((n) => n.message.includes('Partita terminata'))).toBe(true);
+
+    const snap = ctrl.getSnapshotForPlayer(p1)!;
+    expect(snap.gameView?.phase).toBe('GAME_OVER');
+    expect(snap.gameView?.winnerIds).toEqual([p1]);
+    expect(snap.gameView?.players.find((p) => p.id === p2)?.eliminatedAtRound).toBe(3);
+    expect(snap.gameView?.lastRoundSummary?.roundNumber).toBe(3);
+    expect(snap.roundSummaryDeadlineMs).toBeNull();
+    expect(ctrl.getNextAlarmMs()).toBeNull();
+  });
 });

@@ -415,7 +415,10 @@ export function useOnlineGame(): UseOnlineGameResult {
     const myId = room?.yourPlayerId;
     if (!view || !myId) return;
 
-    if (view.phase === 'ROUND_SUMMARY' && view.lastRoundSummary) {
+    if (
+      (view.phase === 'ROUND_SUMMARY' || view.phase === 'GAME_OVER') &&
+      view.lastRoundSummary
+    ) {
       const key = `${statsSessionIdRef.current}_r${view.lastRoundSummary.roundNumber}`;
       if (!recordedRoundsRef.current.has(key)) {
         recordedRoundsRef.current.add(key);

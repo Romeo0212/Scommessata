@@ -3,6 +3,7 @@ import {
   applyAction,
   createInitialState,
   getDealer,
+  getFinalRanking,
   getForbiddenBid,
   getPlayerView,
   getValidBids,
@@ -208,8 +209,8 @@ describe('game rules & FSM', () => {
     expect(next6to5.dealerSeatIndex).toBe(4);
   });
 
-  it('calculates lives lost as |bid - tricksWon| and supports all 3 end modes + ex-aequo ties', () => {
-    // 1) first_out with ex-aequo tie
+  it('calculates lives lost as |bid - tricksWon|, transitions directly to GAME_OVER when ended, and supports all 3 end modes + ex-aequo ties', () => {
+    // 1) first_out with ex-aequo tie -> transitions directly to GAME_OVER on ADVANCE_AFTER_TRICK
     let s1 = createInitialState(makePlayers(3), { initialLives: 5, endMode: 'first_out' });
     s1 = {
       ...s1,
@@ -227,34 +228,34 @@ describe('game rules & FSM', () => {
       ],
     };
     s1 = applyAction(s1, { type: 'ADVANCE_AFTER_TRICK' });
-    expect(s1.phase).toBe('ROUND_SUMMARY');
+    expect(s1.phase).toBe('GAME_OVER');
     expect(s1.players[0].lives).toBe(5);
     expect(s1.players[2].lives).toBe(0);
     expect(s1.lastRoundSummary?.players[2].livesLost).toBe(5);
-
-    s1 = applyAction(s1, { type: 'ADVANCE_AFTER_ROUND' });
-    expect(s1.phase).toBe('GAME_OVER');
     expect(s1.winnerIds).toEqual(['p1', 'p2']);
 
-    // 2) fixed_cycles with negative score ex-aequo tie
+    // 2) fixed_cycles on final round of final cycle -> transitions directly to GAME_OVER with negative ex-aequo tie
     let s2 = createInitialState(makePlayers(2), { initialLives: 1, endMode: 'fixed_cycles', fixedCyclesCount: 1 });
     s2 = {
       ...s2,
-      phase: 'ROUND_SUMMARY',
+      phase: 'TRICK_RESULT',
       roundNumber: 5,
       cycleNumber: 1,
       roundSequenceIndex: 4,
       cardsInRound: 1,
+      trickNumber: 1,
+      trickWinnerId: 'p1',
       players: [
-        { ...s2.players[0], lives: -1 },
-        { ...s2.players[1], lives: -1 },
+        { ...s2.players[0], bid: 3, tricksWon: 1, lives: 1 }, // loss 2 -> -1
+        { ...s2.players[1], bid: 2, tricksWon: 0, lives: 1 }, // loss 2 -> -1
       ],
     };
-    s2 = applyAction(s2, { type: 'ADVANCE_AFTER_ROUND' });
+    s2 = applyAction(s2, { type: 'ADVANCE_AFTER_TRICK' });
     expect(s2.phase).toBe('GAME_OVER');
+    expect(s2.lastRoundSummary?.roundNumber).toBe(5);
     expect(s2.winnerIds).toEqual(['p1', 'p2']);
 
-    // 3) last_standing: simultaneous elimination results in ex-aequo tie
+    // 3) last_standing: simultaneous elimination results in direct GAME_OVER + ex-aequo tie
     let s3 = createInitialState(makePlayers(2), { initialLives: 2, endMode: 'last_standing' });
     s3 = {
       ...s3,
@@ -271,9 +272,64 @@ describe('game rules & FSM', () => {
       ],
     };
     s3 = applyAction(s3, { type: 'ADVANCE_AFTER_TRICK' });
-    s3 = applyAction(s3, { type: 'ADVANCE_AFTER_ROUND' });
     expect(s3.phase).toBe('GAME_OVER');
+    expect(s3.lastRoundSummary?.players.every((p) => p.eliminatedNow)).toBe(true);
     expect(s3.winnerIds).toEqual(['p1', 'p2']);
+  });
+
+  it('ranks last_standing players by elimination order (later -1 life beats earlier 0 lives) with lives tiebreaker within the same round', () => {
+    let state = createInitialState(makePlayers(4), { initialLives: 3, endMode: 'last_standing' });
+
+    // Round 2: p2 is eliminated with 0 lives (p1, p3, p4 stay alive) -> ROUND_SUMMARY
+    state = {
+      ...state,
+      phase: 'TRICK_RESULT',
+      roundNumber: 2,
+      cycleNumber: 1,
+      roundSequenceIndex: 1,
+      cardsInRound: 1,
+      trickNumber: 1,
+      trickWinnerId: 'p1',
+      players: [
+        { ...state.players[0], bid: 1, tricksWon: 1, lives: 3 }, // stays 3
+        { ...state.players[1], bid: 3, tricksWon: 0, lives: 3 }, // drops to 0 -> eliminated at round 2
+        { ...state.players[2], bid: 0, tricksWon: 0, lives: 2 }, // stays 2
+        { ...state.players[3], bid: 0, tricksWon: 0, lives: 2 }, // stays 2
+      ],
+    };
+    state = applyAction(state, { type: 'ADVANCE_AFTER_TRICK' });
+    expect(state.phase).toBe('ROUND_SUMMARY');
+    expect(state.players[1].eliminated).toBe(true);
+    expect(state.players[1].eliminatedAtRound).toBe(2);
+
+    // Round 5: p3 (lives -1) and p4 (lives -2) are both eliminated, p1 survives with 1 life -> direct GAME_OVER
+    state = {
+      ...state,
+      phase: 'TRICK_RESULT',
+      roundNumber: 5,
+      cycleNumber: 1,
+      roundSequenceIndex: 4,
+      cardsInRound: 1,
+      trickNumber: 1,
+      trickWinnerId: 'p1',
+      players: [
+        { ...state.players[0], bid: 3, tricksWon: 1, lives: 3 }, // drops to 1 (alive)
+        state.players[1], // already eliminated at round 2 with 0 lives
+        { ...state.players[2], bid: 3, tricksWon: 0, lives: 2 }, // drops to -1 -> eliminated at round 5
+        { ...state.players[3], bid: 4, tricksWon: 0, lives: 2 }, // drops to -2 -> eliminated at round 5
+      ],
+    };
+    state = applyAction(state, { type: 'ADVANCE_AFTER_TRICK' });
+    expect(state.phase).toBe('GAME_OVER');
+    expect(state.winnerIds).toEqual(['p1']);
+    expect(state.players[2].eliminatedAtRound).toBe(5);
+    expect(state.players[3].eliminatedAtRound).toBe(5);
+    expect(state.lastRoundSummary?.roundNumber).toBe(5);
+
+    // Final ranking: p1 (alive, 1) > p3 (round 5, -1) > p4 (round 5, -2) > p2 (round 2, 0)
+    const view = getPlayerView(state, 'p1');
+    const ranking = getFinalRanking(view.players, view.winnerIds);
+    expect(ranking.map((p) => p.id)).toEqual(['p1', 'p3', 'p4', 'p2']);
   });
 
   it('reveals all players cards to eliminated spectators in last_standing', () => {

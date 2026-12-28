@@ -11,6 +11,7 @@ import type {
   PlayerState,
   RngFn,
   RoundPlayerSummary,
+  RoundSummary,
 } from './types.js';
 
 export const DEFAULT_GAME_CONFIG: GameConfig = {
@@ -134,6 +135,95 @@ function computeWinnersByMaxLives(players: readonly { id: string; lives: number 
     }
   }
   return players.filter((p) => p.lives === maxLives).map((p) => p.id);
+}
+
+function evaluateGameOver(
+  config: GameConfig,
+  roundSequenceIndex: number,
+  cycleNumber: number,
+  players: readonly PlayerState[],
+  lastRoundSummary: RoundSummary | null,
+): { isGameOver: boolean; winnerIds: string[] } {
+  const { endMode, fixedCyclesCount } = config;
+
+  if (endMode === 'first_out') {
+    if (players.some((p) => p.lives <= 0)) {
+      return {
+        isGameOver: true,
+        winnerIds: computeWinnersByMaxLives(players),
+      };
+    }
+    return { isGameOver: false, winnerIds: [] };
+  }
+
+  if (endMode === 'fixed_cycles') {
+    const isLastRoundOfCycle = roundSequenceIndex === ROUND_CARD_SEQUENCE.length - 1;
+    if (isLastRoundOfCycle && cycleNumber >= fixedCyclesCount) {
+      return {
+        isGameOver: true,
+        winnerIds: computeWinnersByMaxLives(players),
+      };
+    }
+    return { isGameOver: false, winnerIds: [] };
+  }
+
+  if (endMode === 'last_standing') {
+    const alive = players.filter((p) => !p.eliminated);
+    if (alive.length === 1) {
+      return {
+        isGameOver: true,
+        winnerIds: [alive[0].id],
+      };
+    }
+    if (alive.length === 0) {
+      const lastParticipants = lastRoundSummary?.players ?? [];
+      return {
+        isGameOver: true,
+        winnerIds: computeWinnersByMaxLives(
+          lastParticipants.map((p) => ({ id: p.playerId, lives: p.livesAfter })),
+        ),
+      };
+    }
+  }
+
+  return { isGameOver: false, winnerIds: [] };
+}
+
+/**
+ * Computes the final standings:
+ * 1. Winners first (when `winnerIds` is provided)
+ * 2. Alive (non-eliminated) players ordered by descending lives
+ * 3. Eliminated players ordered from latest to earliest elimination (`eliminatedAtRound` descending),
+ *    using descending final `lives` only as a tiebreaker among players eliminated in the same round.
+ */
+export function getFinalRanking<
+  T extends {
+    id: string;
+    lives: number;
+    eliminated: boolean;
+    eliminatedAtRound?: number | null;
+  },
+>(players: readonly T[], winnerIds: readonly string[] = []): T[] {
+  const winnerSet = new Set(winnerIds);
+  return [...players].sort((a, b) => {
+    const aWin = winnerSet.has(a.id) ? 1 : 0;
+    const bWin = winnerSet.has(b.id) ? 1 : 0;
+    if (aWin !== bWin) return bWin - aWin;
+
+    const aAlive = a.eliminated ? 0 : 1;
+    const bAlive = b.eliminated ? 0 : 1;
+    if (aAlive !== bAlive) return bAlive - aAlive;
+
+    if (aAlive === 1) {
+      return b.lives - a.lives;
+    }
+
+    const aRound = a.eliminatedAtRound ?? -1;
+    const bRound = b.eliminatedAtRound ?? -1;
+    if (aRound !== bRound) return bRound - aRound;
+
+    return b.lives - a.lives;
+  });
 }
 
 /**
@@ -276,6 +366,7 @@ export function createInitialState(
     ...(p.botDifficulty ? { botDifficulty: p.botDifficulty } : {}),
     lives: mergedConfig.initialLives,
     eliminated: false,
+    eliminatedAtRound: null,
     hand: [],
     bid: null,
     tricksWon: 0,
@@ -574,8 +665,41 @@ export function applyAction(
           ...player,
           lives: livesAfter,
           eliminated: eliminatedNow ? true : player.eliminated,
+          eliminatedAtRound: eliminatedNow ? state.roundNumber : player.eliminatedAtRound,
         };
       });
+
+      const lastRoundSummary: RoundSummary = {
+        roundNumber: state.roundNumber,
+        cycleNumber: state.cycleNumber,
+        cardsInRound: state.cardsInRound,
+        isBlindRound: state.isBlindRound,
+        players: summaryPlayers,
+      };
+
+      const { isGameOver, winnerIds } = evaluateGameOver(
+        state.config,
+        state.roundSequenceIndex,
+        state.cycleNumber,
+        updatedPlayers,
+        lastRoundSummary,
+      );
+
+      if (isGameOver) {
+        return {
+          ...state,
+          phase: 'GAME_OVER',
+          players: updatedPlayers,
+          currentTrick: [],
+          trickWinnerId: null,
+          turnPlayerId: null,
+          playedCardsInRound,
+          lastRoundSummary,
+          winnerIds,
+          dealerSkipTriggered: false,
+          dealerSkipMessage: null,
+        };
+      }
 
       return {
         ...state,
@@ -585,13 +709,7 @@ export function applyAction(
         trickWinnerId: null,
         turnPlayerId: null,
         playedCardsInRound,
-        lastRoundSummary: {
-          roundNumber: state.roundNumber,
-          cycleNumber: state.cycleNumber,
-          cardsInRound: state.cardsInRound,
-          isBlindRound: state.isBlindRound,
-          players: summaryPlayers,
-        },
+        lastRoundSummary,
       };
     }
 
@@ -600,34 +718,13 @@ export function applyAction(
         throw new Error(`ADVANCE_AFTER_ROUND non valido nello stato ${state.phase}.`);
       }
 
-      const { endMode, fixedCyclesCount } = state.config;
-      let isGameOver = false;
-      let winnerIds: string[] = [];
-
-      if (endMode === 'first_out') {
-        if (state.players.some((p) => p.lives <= 0)) {
-          isGameOver = true;
-          winnerIds = computeWinnersByMaxLives(state.players);
-        }
-      } else if (endMode === 'fixed_cycles') {
-        const isLastRoundOfCycle = state.roundSequenceIndex === ROUND_CARD_SEQUENCE.length - 1;
-        if (isLastRoundOfCycle && state.cycleNumber >= fixedCyclesCount) {
-          isGameOver = true;
-          winnerIds = computeWinnersByMaxLives(state.players);
-        }
-      } else if (endMode === 'last_standing') {
-        const alive = state.players.filter((p) => !p.eliminated);
-        if (alive.length === 1) {
-          isGameOver = true;
-          winnerIds = [alive[0].id];
-        } else if (alive.length === 0) {
-          isGameOver = true;
-          const lastParticipants = state.lastRoundSummary?.players ?? [];
-          winnerIds = computeWinnersByMaxLives(
-            lastParticipants.map((p) => ({ id: p.playerId, lives: p.livesAfter })),
-          );
-        }
-      }
+      const { isGameOver, winnerIds } = evaluateGameOver(
+        state.config,
+        state.roundSequenceIndex,
+        state.cycleNumber,
+        state.players,
+        state.lastRoundSummary,
+      );
 
       if (isGameOver) {
         return {

@@ -203,7 +203,10 @@ export function useOfflineGame(options: UseOfflineGameOptions = {}): UseOfflineG
   useEffect(() => {
     if (!state) return;
 
-    if (state.phase === 'ROUND_SUMMARY' && state.lastRoundSummary) {
+    if (
+      (state.phase === 'ROUND_SUMMARY' || state.phase === 'GAME_OVER') &&
+      state.lastRoundSummary
+    ) {
       const roundKey = state.lastRoundSummary.roundNumber;
       if (!recordedRoundsRef.current.has(roundKey)) {
         const humanEntry = state.lastRoundSummary.players.find(
