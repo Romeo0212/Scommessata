@@ -1,10 +1,12 @@
 const LOCAL_SESSION_TOKEN_KEY = 'scommessata_session_token_v1';
+const LOCAL_CLIENT_ID_KEY = 'scommessata_client_id_v1';
 const TAB_SESSION_TOKEN_KEY = 'scommessata_tab_session_token_v1';
 const ACTIVE_ONLINE_SESSION_KEY = 'scommessata_active_online_v1';
 const SESSION_LOCK_PREFIX = 'scommessata_session_lock_';
 
 let heldLockRelease: (() => void) | null = null;
 let resolvedToken: string | null = null;
+let resolvedClientId: string | null = null;
 
 export interface ActiveOnlineSession {
   roomCode: string;
@@ -96,6 +98,17 @@ export function releaseSessionTokenLock(): void {
     heldLockRelease();
     heldLockRelease = null;
   }
+}
+
+/**
+ * Returns a stable per-browser `clientId` persisted in `localStorage`.
+ * Unlike `sessionToken`, this stays identical across tabs in the same browser
+ * so room-level anti-rejoin checks after a host kick remain effective.
+ */
+export function getClientId(): string {
+  if (resolvedClientId) return resolvedClientId;
+  resolvedClientId = readOrCreateStorageToken(window.localStorage, LOCAL_CLIENT_ID_KEY);
+  return resolvedClientId;
 }
 
 export function saveActiveOnlineSession(session: ActiveOnlineSession): void {

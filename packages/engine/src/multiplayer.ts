@@ -50,7 +50,18 @@ export type TrickPauseMode = '3s' | '5s' | 'host';
 
 export type LobbyVisibility = 'public' | 'private';
 
+export type JoinMode = 'public_list' | 'code';
+
 export type PublicLobbyStatus = 'waiting' | 'in_game';
+
+/**
+ * Resolves whether a lobby should appear in the `Unisciti` lobby directory.
+ * Public lobbies are always listed; private lobbies default to `true` unless hidden (`false`).
+ */
+export function resolveLobbyListed(visibility: LobbyVisibility, listed?: boolean): boolean {
+  if (visibility === 'public') return true;
+  return listed ?? true;
+}
 
 export const LOBBY_NAME_MIN_LENGTH = 2;
 
@@ -176,13 +187,20 @@ export type RoomErrorCode =
   | 'CHAT_RATE_LIMITED'
   | 'LOBBY_NAME_TAKEN'
   | 'INVALID_LOBBY_NAME'
-  | 'WRONG_ROOM_CODE';
+  | 'WRONG_ROOM_CODE'
+  | 'NICKNAME_TAKEN'
+  | 'LOBBY_NOW_PRIVATE'
+  | 'PLAYER_KICKED';
+
+export type NextHostChoice = string | 'random';
 
 export interface PublicLobbyEntry {
   /** Opaque stable ID for this lobby record (never equals or leaks private room codes). */
   id: string;
   name: string;
   visibility: LobbyVisibility;
+  /** Whether this lobby is visible in the `Unisciti` directory (always `true` for public lobbies). */
+  listed: boolean;
   status: PublicLobbyStatus;
   humanCount: number;
   botCount: number;
@@ -207,6 +225,7 @@ export interface RoomSnapshot {
   roomCode: string;
   lobbyName: string;
   visibility: LobbyVisibility;
+  listed: boolean;
   status: 'LOBBY' | 'PLAYING';
   hostId: string | null;
   yourPlayerId: string;
@@ -230,15 +249,20 @@ export type ClientMessage =
       type: 'join';
       sessionToken: string;
       nickname: string;
+      clientId?: string;
+      joinMode?: JoinMode;
       intent?: 'create' | 'join';
       lobbyName?: string;
       visibility?: LobbyVisibility;
+      listed?: boolean;
     }
   | { type: 'update_settings'; settings: Partial<LobbySettings> }
+  | { type: 'update_lobby_visibility'; visibility: LobbyVisibility; listed?: boolean }
   | { type: 'add_bot' }
   | { type: 'remove_bot'; botId: string }
   | { type: 'set_bot_difficulty'; botId: string; difficulty: BotDifficulty }
   | { type: 'remove_disconnected'; playerId: string }
+  | { type: 'kick_player'; targetPlayerId: string }
   | { type: 'start_game' }
   | { type: 'submit_bid'; bid: number }
   | { type: 'play_card'; cardId: CardId; aceChoice?: AceChoice }
@@ -247,11 +271,12 @@ export type ClientMessage =
   | { type: 'ready_next_round' }
   | { type: 'replace_disconnected_with_bot'; playerId: string }
   | { type: 'return_to_lobby' }
-  | { type: 'leave_room' }
+  | { type: 'leave_room'; nextHostId?: NextHostChoice }
   | { type: 'chat_send'; text: string };
 
 export type ServerMessage =
   | { type: 'room_state'; snapshot: RoomSnapshot }
   | { type: 'notice'; notice: RoomNotice }
   | { type: 'chat_message'; message: ChatMessage }
+  | { type: 'kicked'; reason: string }
   | { type: 'error'; code: RoomErrorCode; message: string };

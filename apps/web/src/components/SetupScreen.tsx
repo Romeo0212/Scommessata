@@ -28,6 +28,7 @@ import {
   validateLobbyName,
   type BotDifficulty,
   type EndConditionMode,
+  type JoinMode,
   type LobbyVisibility,
   type PublicLobbyEntry,
   type RoomErrorCode,
@@ -47,6 +48,7 @@ export interface CreateLobbySubmitPayload {
   nickname: string;
   lobbyName: string;
   visibility: LobbyVisibility;
+  listed: boolean;
 }
 
 interface SetupScreenProps {
@@ -60,7 +62,7 @@ interface SetupScreenProps {
   onClearOnlineError?: () => void;
   onStart: (prefs: StoredMatchPreferences) => void;
   onCreateLobby: (payload: CreateLobbySubmitPayload) => void;
-  onJoinLobby: (roomCode: string, nickname: string) => void;
+  onJoinLobby: (roomCode: string, nickname: string, joinMode: JoinMode) => void;
   onOpenStats: () => void;
   onOpenRules: () => void;
 }
@@ -179,6 +181,7 @@ export function SetupScreen({
   );
   const [hasCustomLobbyName, setHasCustomLobbyName] = useState(false);
   const [lobbyVisibility, setLobbyVisibility] = useState<LobbyVisibility>('public');
+  const [lobbyListed, setLobbyListed] = useState(true);
   const [lobbyNameError, setLobbyNameError] = useState<string | null>(null);
 
   // Join / Lobby Browser state
@@ -192,10 +195,14 @@ export function SetupScreen({
   const [browserStatusAnnouncement, setBrowserStatusAnnouncement] = useState('');
 
   const tabRefs = useRef<Partial<Record<SetupTab, HTMLButtonElement | null>>>({});
+  const joinNicknameInputRef = useRef<HTMLInputElement | null>(null);
   const privateCodeInputRef = useRef<HTMLInputElement | null>(null);
   const manualRefreshPendingRef = useRef(false);
+  const lastPublicJoinLobbyIdRef = useRef<string | null>(null);
+  const pendingAutoExpandPrivateLobbyIdRef = useRef<string | null>(null);
 
   const lobbyBrowser = useLobbyBrowser({ enabled: tab === 'join' });
+  const { refresh: refreshLobbies } = lobbyBrowser;
 
   useEffect(() => {
     if (!manualRefreshPendingRef.current || lobbyBrowser.isRefreshing) return;
@@ -213,10 +220,6 @@ export function SetupScreen({
   }, [lobbyBrowser.isRefreshing, lobbyBrowser.error, lobbyBrowser.lobbies.length]);
 
   useEffect(() => {
-    setTab(initialTab);
-  }, [initialTab]);
-
-  useEffect(() => {
     if (initialRoomCode) {
       setRoomCodeInput(normalizeRoomCode(initialRoomCode));
     }
@@ -228,6 +231,50 @@ export function SetupScreen({
       privateCodeInputRef.current?.focus();
     }
   }, [selectedPrivateLobbyId]);
+
+  // Auto-heal lobby list immediately when a join attempt discovers a stale/missing/started/now-private room
+  useEffect(() => {
+    if (
+      tab === 'join' &&
+      (onlineErrorCode === 'ROOM_NOT_FOUND' ||
+        onlineErrorCode === 'GAME_ALREADY_STARTED' ||
+        onlineErrorCode === 'ROOM_FULL' ||
+        onlineErrorCode === 'LOBBY_NOW_PRIVATE')
+    ) {
+      if (onlineErrorCode === 'LOBBY_NOW_PRIVATE' && lastPublicJoinLobbyIdRef.current) {
+        pendingAutoExpandPrivateLobbyIdRef.current = lastPublicJoinLobbyIdRef.current;
+        lastPublicJoinLobbyIdRef.current = null;
+      }
+      refreshLobbies();
+    }
+  }, [tab, onlineErrorCode, refreshLobbies]);
+
+  // After refreshing due to LOBBY_NOW_PRIVATE, auto-expand the inline code form if still listed as private
+  useEffect(() => {
+    if (tab !== 'join' || lobbyBrowser.isRefreshing) return;
+    const targetId = pendingAutoExpandPrivateLobbyIdRef.current;
+    if (!targetId) return;
+    pendingAutoExpandPrivateLobbyIdRef.current = null;
+
+    const target = lobbyBrowser.lobbies.find((l) => l.id === targetId);
+    if (
+      target &&
+      target.visibility === 'private' &&
+      target.status === 'waiting' &&
+      target.humanCount + target.botCount < target.maxPlayers
+    ) {
+      setSelectedPrivateLobbyId(target.id);
+      setPrivateCodeInput('');
+      setPrivateCodeError(null);
+    }
+  }, [tab, lobbyBrowser.isRefreshing, lobbyBrowser.lobbies]);
+
+  // Focus join nickname input when server reports duplicate nickname
+  useEffect(() => {
+    if (tab === 'join' && onlineErrorCode === 'NICKNAME_TAKEN') {
+      joinNicknameInputRef.current?.focus();
+    }
+  }, [tab, onlineErrorCode]);
 
   // Collapse private code panel if that lobby disappeared or started playing
   useEffect(() => {
@@ -256,10 +303,12 @@ export function SetupScreen({
 
   const isServerLobbyNameError =
     onlineErrorCode === 'LOBBY_NAME_TAKEN' || onlineErrorCode === 'INVALID_LOBBY_NAME';
+  const isNicknameTakenError = onlineErrorCode === 'NICKNAME_TAKEN';
   const activeLobbyNameError =
     lobbyNameError ?? (isServerLobbyNameError ? onlineError : null);
   const otherCreateError = isServerLobbyNameError ? localError : (localError ?? onlineError);
-  const displayJoinError = localError ?? onlineError;
+  const displayJoinNicknameError = isNicknameTakenError ? onlineError : null;
+  const displayJoinError = isNicknameTakenError ? localError : (localError ?? onlineError);
 
   const filteredLobbies = useMemo(() => {
     const queryKey = normalizeLobbyNameKey(lobbySearchQuery);
@@ -271,6 +320,9 @@ export function SetupScreen({
 
   const handleNicknameChange = (nextNickname: string) => {
     setPrefs((p) => ({ ...p, nickname: nextNickname }));
+    if (isNicknameTakenError) {
+      onClearOnlineError?.();
+    }
     if (!hasCustomLobbyName) {
       setLobbyNameInput(buildDefaultLobbyName(nextNickname || 'Ospite'));
       setLobbyNameError(null);
@@ -287,6 +339,8 @@ export function SetupScreen({
     setSelectedPrivateLobbyId(null);
     setPrivateCodeInput('');
     setPrivateCodeError(null);
+    lastPublicJoinLobbyIdRef.current = null;
+    pendingAutoExpandPrivateLobbyIdRef.current = null;
     onClearOnlineError?.();
   };
 
@@ -382,6 +436,7 @@ export function SetupScreen({
       nickname: prefs.nickname.trim() || 'Ospite',
       lobbyName: check.name,
       visibility: lobbyVisibility,
+      listed: lobbyVisibility === 'public' ? true : lobbyListed,
     });
   };
 
@@ -395,14 +450,18 @@ export function SetupScreen({
       return;
     }
     setLocalError(null);
-    onJoinLobby(normalized, prefs.nickname.trim() || 'Ospite');
+    lastPublicJoinLobbyIdRef.current = null;
+    pendingAutoExpandPrivateLobbyIdRef.current = null;
+    onJoinLobby(normalized, prefs.nickname.trim() || 'Ospite', 'code');
   };
 
   const handleJoinPublicLobby = (entry: PublicLobbyEntry) => {
     if (!entry.roomCode || entry.status !== 'waiting') return;
     setLocalError(null);
+    lastPublicJoinLobbyIdRef.current = entry.id;
+    pendingAutoExpandPrivateLobbyIdRef.current = null;
     onClearOnlineError?.();
-    onJoinLobby(entry.roomCode, prefs.nickname.trim() || 'Ospite');
+    onJoinLobby(entry.roomCode, prefs.nickname.trim() || 'Ospite', 'public_list');
   };
 
   const handleTogglePrivateLobby = (lobbyId: string) => {
@@ -416,6 +475,8 @@ export function SetupScreen({
     setPrivateCodeInput('');
     setPrivateCodeError(null);
     setLocalError(null);
+    lastPublicJoinLobbyIdRef.current = null;
+    pendingAutoExpandPrivateLobbyIdRef.current = null;
     onClearOnlineError?.();
   };
 
@@ -436,7 +497,7 @@ export function SetupScreen({
       if (res.ok) {
         setSelectedPrivateLobbyId(null);
         setPrivateCodeInput('');
-        onJoinLobby(res.roomCode, prefs.nickname.trim() || 'Ospite');
+        onJoinLobby(res.roomCode, prefs.nickname.trim() || 'Ospite', 'code');
       } else {
         setPrivateCodeError(res.message);
         if (res.code === 'ROOM_NOT_FOUND' || res.code === 'GAME_ALREADY_STARTED') {
@@ -955,13 +1016,32 @@ export function SetupScreen({
                         <span>Privata</span>
                       </button>
                     </div>
+                    {lobbyVisibility === 'private' && (
+                      <label
+                        htmlFor="create-lobby-listed"
+                        className="flex items-center justify-between gap-2.5 rounded-xl bg-black/25 border border-amber-200/15 px-3 py-1.5 cursor-pointer select-none"
+                      >
+                        <span className="text-[11px] sm:text-xs font-semibold text-amber-100/90">
+                          Mostra nella lista Unisciti
+                        </span>
+                        <input
+                          id="create-lobby-listed"
+                          type="checkbox"
+                          checked={lobbyListed}
+                          onChange={(e) => setLobbyListed(e.target.checked)}
+                          className="w-4 h-4 rounded accent-amber-400 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                        />
+                      </label>
+                    )}
                     <p
                       id="create-visibility-hint"
                       className="text-[11px] text-amber-100/80 leading-snug px-0.5"
                     >
                       {lobbyVisibility === 'public'
-                        ? 'Pubblica: ingresso libero dalla lista lobby; puoi comunque condividere codice o link.'
-                        : 'Privata: visibile in lista come protetta, ingresso solo tramite codice stanza o link d’invito.'}
+                        ? 'Pubblica: ingresso libero dalla lista Unisciti; puoi comunque condividere codice o link.'
+                        : lobbyListed
+                          ? 'Privata: visibile in lista come protetta, ingresso solo tramite codice stanza o link d’invito.'
+                          : 'Privata nascosta: non appare nella lista Unisciti, accessibile solo tramite codice diretto o link d’invito.'}
                     </p>
                   </div>
 
@@ -1038,14 +1118,23 @@ export function SetupScreen({
                         Nickname
                       </label>
                       <input
+                        ref={joinNicknameInputRef}
                         id="join-nickname"
                         type="text"
                         autoComplete="nickname"
                         maxLength={20}
+                        aria-invalid={Boolean(displayJoinNicknameError)}
+                        aria-describedby={
+                          displayJoinNicknameError ? 'join-nickname-error' : undefined
+                        }
                         value={prefs.nickname}
                         onChange={(e) => handleNicknameChange(e.target.value)}
                         placeholder="Il tuo nome al tavolo"
-                        className="w-full rounded-xl bg-black/30 border border-amber-200/20 px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold text-amber-50 placeholder:text-amber-100/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus:border-amber-300/70 transition shadow-inner"
+                        className={`w-full rounded-xl bg-black/30 border px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold text-amber-50 placeholder:text-amber-100/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 transition shadow-inner ${
+                          displayJoinNicknameError
+                            ? 'border-rose-400/75 focus:border-rose-400'
+                            : 'border-amber-200/20 focus:border-amber-300/70'
+                        }`}
                       />
                     </div>
 
@@ -1092,6 +1181,20 @@ export function SetupScreen({
                       </div>
                     </div>
                   </div>
+
+                  {displayJoinNicknameError && (
+                    <div
+                      id="join-nickname-error"
+                      role="alert"
+                      className="flex items-start gap-2 rounded-xl bg-rose-950/60 border border-rose-400/45 px-3 py-1.5 text-xs text-rose-200"
+                    >
+                      <AlertCircle
+                        aria-hidden="true"
+                        className="w-4 h-4 shrink-0 mt-0.5 text-rose-300"
+                      />
+                      <span>{displayJoinNicknameError}</span>
+                    </div>
+                  )}
 
                   {displayJoinError && (
                     <div

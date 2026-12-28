@@ -1,6 +1,7 @@
 import {
   isValidRoomCode,
   normalizeRoomCode,
+  resolveLobbyListed,
   validateLobbyName,
   type LobbiesListResponse,
   type LobbyVisibility,
@@ -21,6 +22,7 @@ export interface StoredLobbyRecord {
   name: string;
   nameKey: string;
   visibility: LobbyVisibility;
+  listed: boolean;
   status: PublicLobbyStatus;
   humanCount: number;
   botCount: number;
@@ -34,6 +36,7 @@ export interface RegisterLobbyInput {
   roomCode: string;
   name: string;
   visibility: LobbyVisibility;
+  listed?: boolean;
   status?: PublicLobbyStatus;
   humanCount: number;
   botCount: number;
@@ -50,6 +53,7 @@ export interface UpsertLobbyInput {
   roomCode: string;
   name: string;
   visibility: LobbyVisibility;
+  listed?: boolean;
   status: PublicLobbyStatus;
   humanCount: number;
   botCount: number;
@@ -91,6 +95,7 @@ type SqlLobbyRow = {
   name: string;
   name_key: string;
   visibility: string;
+  listed?: number;
   status: string;
   human_count: number;
   bot_count: number;
@@ -101,12 +106,17 @@ type SqlLobbyRow = {
 };
 
 function rowToRecord(row: SqlLobbyRow): StoredLobbyRecord {
+  const visibility: LobbyVisibility = row.visibility === 'public' ? 'public' : 'private';
   return {
     roomCode: row.room_code,
     id: row.id,
     name: row.name,
     nameKey: row.name_key,
-    visibility: row.visibility === 'public' ? 'public' : 'private',
+    visibility,
+    listed: resolveLobbyListed(
+      visibility,
+      row.listed === undefined ? true : Number(row.listed) !== 0,
+    ),
     status: row.status === 'in_game' ? 'in_game' : 'waiting',
     humanCount: Number(row.human_count) || 0,
     botCount: Number(row.bot_count) || 0,
@@ -129,6 +139,7 @@ export class SqlLobbyDirectoryStorage implements LobbyDirectoryStorage {
         name TEXT NOT NULL,
         name_key TEXT NOT NULL UNIQUE,
         visibility TEXT NOT NULL,
+        listed INTEGER NOT NULL DEFAULT 1,
         status TEXT NOT NULL,
         human_count INTEGER NOT NULL,
         bot_count INTEGER NOT NULL,
@@ -138,6 +149,10 @@ export class SqlLobbyDirectoryStorage implements LobbyDirectoryStorage {
         updated_at INTEGER NOT NULL
       )
     `);
+    const columns = this.sql.exec<{ name: string }>('PRAGMA table_info(lobbies)').toArray();
+    if (!columns.some((c) => c.name === 'listed')) {
+      this.sql.exec('ALTER TABLE lobbies ADD COLUMN listed INTEGER NOT NULL DEFAULT 1');
+    }
     this.sql.exec(`
       CREATE INDEX IF NOT EXISTS idx_lobbies_updated_at ON lobbies (updated_at)
     `);
@@ -172,13 +187,14 @@ export class SqlLobbyDirectoryStorage implements LobbyDirectoryStorage {
   put(record: StoredLobbyRecord): void {
     this.sql.exec(
       `INSERT INTO lobbies (
-        room_code, id, name, name_key, visibility, status,
+        room_code, id, name, name_key, visibility, listed, status,
         human_count, bot_count, max_players, host_name, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(room_code) DO UPDATE SET
         name = excluded.name,
         name_key = excluded.name_key,
         visibility = excluded.visibility,
+        listed = excluded.listed,
         status = excluded.status,
         human_count = excluded.human_count,
         bot_count = excluded.bot_count,
@@ -190,6 +206,7 @@ export class SqlLobbyDirectoryStorage implements LobbyDirectoryStorage {
       record.name,
       record.nameKey,
       record.visibility,
+      record.listed ? 1 : 0,
       record.status,
       record.humanCount,
       record.botCount,
@@ -295,6 +312,7 @@ export function toPublicLobbyEntry(record: StoredLobbyRecord): PublicLobbyEntry 
     id: record.id,
     name: record.name,
     visibility: record.visibility,
+    listed: record.listed,
     status: record.status,
     humanCount: record.humanCount,
     botCount: record.botCount,
@@ -402,6 +420,14 @@ export class LobbyDirectoryController {
       };
     }
 
+    if (input.listed !== undefined && typeof input.listed !== 'boolean') {
+      return {
+        ok: false,
+        code: 'INVALID_MESSAGE',
+        message: 'Opzione di elenco lobby non valida.',
+      };
+    }
+
     const nameCheck = validateLobbyName(input.name);
     if (!nameCheck.ok) {
       return {
@@ -429,6 +455,7 @@ export class LobbyDirectoryController {
       name: nameCheck.name,
       nameKey: nameCheck.key,
       visibility: input.visibility,
+      listed: resolveLobbyListed(input.visibility, input.listed),
       status: input.status === 'in_game' ? 'in_game' : 'waiting',
       humanCount: sanitizeCount(input.humanCount, 0, maxPlayers),
       botCount: sanitizeCount(input.botCount, 0, maxPlayers),
@@ -457,6 +484,14 @@ export class LobbyDirectoryController {
       };
     }
 
+    if (input.listed !== undefined && typeof input.listed !== 'boolean') {
+      return {
+        ok: false,
+        code: 'INVALID_MESSAGE',
+        message: 'Opzione di elenco lobby non valida.',
+      };
+    }
+
     const existing = this.storage.getByRoomCode(roomCode);
     const nameCheck = validateLobbyName(input.name);
     if (!nameCheck.ok) {
@@ -478,12 +513,14 @@ export class LobbyDirectoryController {
 
     const nowMs = this.now();
     const maxPlayers = sanitizeCount(input.maxPlayers, 2, 8);
+    const visibility: LobbyVisibility = input.visibility === 'public' ? 'public' : 'private';
     const record: StoredLobbyRecord = {
       roomCode,
       id: existing?.id ?? this.generateId(),
       name: nameCheck.name,
       nameKey: nameCheck.key,
-      visibility: input.visibility === 'public' ? 'public' : 'private',
+      visibility,
+      listed: resolveLobbyListed(visibility, input.listed ?? existing?.listed),
       status: input.status === 'in_game' ? 'in_game' : 'waiting',
       humanCount: sanitizeCount(input.humanCount, 0, maxPlayers),
       botCount: sanitizeCount(input.botCount, 0, maxPlayers),
@@ -508,7 +545,7 @@ export class LobbyDirectoryController {
 
   public listLobbies(): LobbiesListResponse {
     this.pruneExpired();
-    const records = this.storage.listAll();
+    const records = this.storage.listAll().filter((rec) => rec.listed);
     records.sort((a, b) => {
       if (a.status !== b.status) {
         return a.status === 'waiting' ? -1 : 1;

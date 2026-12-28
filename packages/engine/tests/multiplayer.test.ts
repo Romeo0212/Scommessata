@@ -11,12 +11,20 @@ import {
   normalizeLobbyNameKey,
   normalizeRoomCode,
   replacePlayerWithBot,
+  resolveLobbyListed,
   restoreBotToHuman,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   validateLobbyName,
 } from '../src/index.js';
-import type { Card, GameState } from '../src/index.js';
+import type {
+  Card,
+  ClientMessage,
+  GameState,
+  JoinMode,
+  RoomErrorCode,
+  ServerMessage,
+} from '../src/index.js';
 
 function card(id: Card['id']): Card {
   const [v, suit] = id.split('_');
@@ -170,5 +178,44 @@ describe('multiplayer engine helpers', () => {
     expect(buildDefaultLobbyName('Mario')).toBe('Tavolo di Mario');
     expect(buildDefaultLobbyName('   ')).toBe('Tavolo Scommessata');
     expect(buildDefaultLobbyName('A'.repeat(40)).length).toBeLessThanOrEqual(LOBBY_NAME_MAX_LENGTH);
+  });
+
+  it('resolves lobby listed flag (always true for public, defaults to true for private)', () => {
+    expect(resolveLobbyListed('public')).toBe(true);
+    expect(resolveLobbyListed('public', true)).toBe(true);
+    expect(resolveLobbyListed('public', false)).toBe(true);
+    expect(resolveLobbyListed('private')).toBe(true);
+    expect(resolveLobbyListed('private', true)).toBe(true);
+    expect(resolveLobbyListed('private', false)).toBe(false);
+  });
+
+  it('exposes joinMode, clientId, kick_player, kicked event, and dedicated error codes in protocol types', () => {
+    const publicMode: JoinMode = 'public_list';
+    const codeMode: JoinMode = 'code';
+
+    const joinMsg: ClientMessage = {
+      type: 'join',
+      sessionToken: 'tok_1234',
+      nickname: 'Alice',
+      clientId: 'cid_1234',
+      joinMode: publicMode,
+      intent: 'join',
+    };
+    const kickMsg: ClientMessage = {
+      type: 'kick_player',
+      targetPlayerId: 'p_2',
+    };
+    const kickedEvent: ServerMessage = {
+      type: 'kicked',
+      reason: "Sei stato rimosso dalla lobby dall'host.",
+    };
+    const errCodes: RoomErrorCode[] = ['LOBBY_NOW_PRIVATE', 'PLAYER_KICKED'];
+
+    expect(joinMsg.joinMode).toBe('public_list');
+    expect(codeMode).toBe('code');
+    expect(joinMsg.clientId).toBe('cid_1234');
+    expect(kickMsg.targetPlayerId).toBe('p_2');
+    expect(kickedEvent.type).toBe('kicked');
+    expect(errCodes).toEqual(['LOBBY_NOW_PRIVATE', 'PLAYER_KICKED']);
   });
 });

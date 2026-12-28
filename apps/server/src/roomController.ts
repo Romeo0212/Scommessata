@@ -12,6 +12,7 @@ import {
   isAceOfDenari,
   normalizeRoomCode,
   replacePlayerWithBot,
+  resolveLobbyListed,
   restoreBotToHuman,
   validateLobbyName,
   type AceChoice,
@@ -20,8 +21,10 @@ import {
   type ChatMessage,
   type EndConditionMode,
   type GameState,
+  type JoinMode,
   type LobbySettings,
   type LobbyVisibility,
+  type NextHostChoice,
   type PlayerSetup,
   type PublicLobbyStatus,
   type RngFn,
@@ -47,6 +50,13 @@ export const DISCONNECTED_AUTO_BOT_THRESHOLD = 2;
 export const ABANDONED_ROOM_TIMEOUT_MS = 2 * 60 * 1_000;
 export const CHAT_RATE_LIMIT_MAX_MESSAGES = 4;
 export const CHAT_RATE_LIMIT_WINDOW_MS = 4_000;
+export const NICKNAME_TAKEN_MESSAGE =
+  'Questo nickname è già in uso in questa lobby, scegline un altro.';
+export const LOBBY_NOW_PRIVATE_MESSAGE =
+  'Questa lobby è diventata privata: inserisci il codice per entrare.';
+export const PLAYER_KICKED_REASON = "Sei stato rimosso dalla lobby dall'host.";
+export const PLAYER_KICKED_REJOIN_MESSAGE =
+  "Sei stato rimosso da questa lobby dall'host e non puoi rientrare.";
 
 const BOT_NAMES = [
   'Marco',
@@ -89,6 +99,7 @@ export interface InternalMember {
   connected: boolean;
   replacedByBot?: boolean;
   sessionToken?: string;
+  clientId?: string;
   consecutiveDisconnectedTimeouts?: number;
 }
 
@@ -96,12 +107,14 @@ export interface RoomInternalState {
   roomCode: string;
   lobbyName: string;
   visibility: LobbyVisibility;
+  listed: boolean;
   createdAt: number;
   initialized: boolean;
   status: 'LOBBY' | 'PLAYING';
   hostId: string | null;
   settings: LobbySettings;
   members: InternalMember[];
+  kickedClientIds?: string[];
   gameState: GameState | null;
   readyHumanIds: string[];
   nextMemberSeq: number;
@@ -118,6 +131,7 @@ export interface RoomDirectoryMetadata {
   roomCode: string;
   name: string;
   visibility: LobbyVisibility;
+  listed: boolean;
   status: PublicLobbyStatus;
   humanCount: number;
   botCount: number;
@@ -132,6 +146,7 @@ export type PreparedCreateMetadataResult =
       roomCode: string;
       name: string;
       visibility: LobbyVisibility;
+      listed: boolean;
       hostName: string;
       createdAt: number;
     }
@@ -148,6 +163,7 @@ export interface ControllerResult {
   error?: { code: RoomErrorCode; message: string };
   joinedPlayerId?: string;
   supersededPlayerId?: string;
+  kickedPlayer?: { playerId: string; reason: string };
   shouldClearStorage?: boolean;
 }
 
@@ -159,6 +175,17 @@ export interface RoomControllerOptions {
 function sanitizeNickname(raw: string): string {
   const cleaned = raw.trim().replace(/\s+/g, ' ').slice(0, 20);
   return cleaned.length > 0 ? cleaned : 'Ospite';
+}
+
+function normalizeNicknameKey(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function sanitizeClientId(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length < 4 || trimmed.length > 128) return undefined;
+  return trimmed;
 }
 
 function sanitizeChatText(raw: string): string {
@@ -201,12 +228,14 @@ function createEmptyRoomState(roomCode: string): RoomInternalState {
     roomCode: normalizeRoomCode(roomCode),
     lobbyName: '',
     visibility: 'private',
+    listed: true,
     createdAt: 0,
     initialized: false,
     status: 'LOBBY',
     hostId: null,
     settings: cloneSettings(DEFAULT_LOBBY_SETTINGS),
     members: [],
+    kickedClientIds: [],
     gameState: null,
     readyHumanIds: [],
     nextMemberSeq: 1,
@@ -260,9 +289,18 @@ export class RoomController {
           visibility: isValidLobbyVisibility(savedState.visibility)
             ? savedState.visibility
             : 'private',
+          listed: resolveLobbyListed(
+            isValidLobbyVisibility(savedState.visibility) ? savedState.visibility : 'private',
+            typeof savedState.listed === 'boolean' ? savedState.listed : true,
+          ),
           createdAt: typeof savedState.createdAt === 'number' ? savedState.createdAt : this.now(),
           settings: { ...DEFAULT_LOBBY_SETTINGS, ...savedState.settings },
           members: savedState.members.map((m) => ({ ...m })),
+          kickedClientIds: Array.isArray(savedState.kickedClientIds)
+            ? savedState.kickedClientIds.filter(
+                (id): id is string => typeof id === 'string' && id.length > 0,
+              )
+            : [],
           readyHumanIds: [...(savedState.readyHumanIds ?? [])],
           scheduledTask: savedState.scheduledTask
             ? {
@@ -326,6 +364,7 @@ export class RoomController {
     nickname: string;
     lobbyName?: string;
     visibility?: LobbyVisibility;
+    listed?: boolean;
   }): PreparedCreateMetadataResult {
     const token = params.sessionToken.trim();
     if (token.length < 4 || token.length > 128) {
@@ -334,6 +373,10 @@ export class RoomController {
 
     if (params.visibility !== undefined && !isValidLobbyVisibility(params.visibility)) {
       return { ok: false, code: 'INVALID_MESSAGE', message: 'Visibilità lobby non valida.' };
+    }
+
+    if (params.listed !== undefined && typeof params.listed !== 'boolean') {
+      return { ok: false, code: 'INVALID_MESSAGE', message: 'Opzione di elenco lobby non valida.' };
     }
 
     const hostName = sanitizeNickname(params.nickname);
@@ -348,11 +391,13 @@ export class RoomController {
       resolvedName = buildDefaultLobbyName(hostName);
     }
 
+    const visibility = params.visibility ?? 'private';
     return {
       ok: true,
       roomCode: this.state.roomCode,
       name: resolvedName,
-      visibility: params.visibility ?? 'private',
+      visibility,
+      listed: resolveLobbyListed(visibility, params.listed),
       hostName,
       createdAt: this.now(),
     };
@@ -373,6 +418,7 @@ export class RoomController {
       roomCode: this.state.roomCode,
       name: this.state.lobbyName || buildDefaultLobbyName(hostName),
       visibility: this.state.visibility,
+      listed: resolveLobbyListed(this.state.visibility, this.state.listed),
       status: this.state.status === 'PLAYING' ? 'in_game' : 'waiting',
       humanCount,
       botCount,
@@ -401,16 +447,35 @@ export class RoomController {
     return Math.round(BOT_TURN_MIN_MS + this.rng() * (BOT_TURN_MAX_MS - BOT_TURN_MIN_MS));
   }
 
-  private pickBotName(): string {
-    const used = new Set(this.state.members.map((m) => m.name.toLowerCase()));
+  private pickBotName(extraUsedNames?: Iterable<string>): string {
+    const used = new Set(this.state.members.map((m) => normalizeNicknameKey(m.name)));
+    if (extraUsedNames) {
+      for (const extra of extraUsedNames) {
+        used.add(normalizeNicknameKey(extra));
+      }
+    }
     for (const candidate of BOT_NAMES) {
-      if (!used.has(candidate.toLowerCase())) return candidate;
+      if (!used.has(normalizeNicknameKey(candidate))) return candidate;
     }
     let idx = this.state.nextBotSeq;
     while (used.has(`bot ${idx}`)) {
       idx += 1;
     }
     return `Bot ${idx}`;
+  }
+
+  private renameCollidingBots(incomingNickname: string, notices: RoomNotice[]): void {
+    const incomingKey = normalizeNicknameKey(incomingNickname);
+    for (const member of this.state.members) {
+      if (member.isBot && normalizeNicknameKey(member.name) === incomingKey) {
+        const oldName = member.name;
+        const newName = this.pickBotName([incomingNickname]);
+        member.name = newName;
+        notices.push(
+          this.createNotice(`Il bot ${oldName} è stato rinominato in ${newName}.`, 'info'),
+        );
+      }
+    }
   }
 
   private findMember(playerId: string): InternalMember | undefined {
@@ -441,13 +506,31 @@ export class RoomController {
     return this.state.members.some((m) => !m.isBot || Boolean(m.sessionToken));
   }
 
-  private transferHostIfNeeded(notices: RoomNotice[], leavingHostName?: string): void {
+  private transferHostIfNeeded(
+    notices: RoomNotice[],
+    leavingHostName?: string,
+    preferredNextHostId?: NextHostChoice,
+  ): void {
     const currentHost = this.state.hostId ? this.findMember(this.state.hostId) : undefined;
     if (currentHost && !currentHost.isBot && currentHost.connected) {
       return;
     }
 
-    const nextHost = this.state.members.find((m) => !m.isBot && m.connected);
+    const connectedHumans = this.state.members.filter((m) => !m.isBot && m.connected);
+    let nextHost: InternalMember | undefined;
+
+    if (connectedHumans.length > 0) {
+      if (preferredNextHostId === 'random') {
+        const idx = Math.floor(this.rng() * connectedHumans.length);
+        nextHost = connectedHumans[Math.max(0, Math.min(connectedHumans.length - 1, idx))];
+      } else if (typeof preferredNextHostId === 'string' && preferredNextHostId.length > 0) {
+        nextHost = connectedHumans.find((m) => m.id === preferredNextHostId);
+      }
+      if (!nextHost) {
+        nextHost = connectedHumans[0];
+      }
+    }
+
     if (nextHost) {
       this.state.hostId = nextHost.id;
       const prefix = leavingHostName ? `${leavingHostName} ha lasciato il ruolo. ` : '';
@@ -660,6 +743,9 @@ export class RoomController {
         changed = true;
       }
     }
+    if (changed) {
+      this.transferHostIfNeeded([]);
+    }
     const prevTaskKind = this.state.scheduledTask?.kind ?? null;
     if (changed || (this.state.initialized && this.getConnectedHumanCount() === 0 && !this.state.scheduledTask)) {
       this.scheduleNextTask();
@@ -673,9 +759,12 @@ export class RoomController {
   public handleJoin(params: {
     sessionToken: string;
     nickname: string;
+    clientId?: string;
+    joinMode?: JoinMode;
     intent?: 'create' | 'join';
     lobbyName?: string;
     visibility?: LobbyVisibility;
+    listed?: boolean;
   }): ControllerResult {
     const token = params.sessionToken.trim();
     if (token.length < 4 || token.length > 128) {
@@ -683,6 +772,8 @@ export class RoomController {
     }
 
     const nickname = sanitizeNickname(params.nickname);
+    const incomingKey = normalizeNicknameKey(nickname);
+    const clientId = sanitizeClientId(params.clientId);
     const notices: RoomNotice[] = [];
 
     // Existing player reconnecting with their sessionToken
@@ -692,9 +783,18 @@ export class RoomController {
       const wasReplacedByBot = Boolean(existing.replacedByBot);
       existing.connected = true;
       existing.consecutiveDisconnectedTimeouts = 0;
+      if (clientId && !existing.clientId) {
+        existing.clientId = clientId;
+      }
 
       if (this.state.status === 'LOBBY') {
-        existing.name = nickname;
+        const takenByOtherHuman = this.state.members.some(
+          (m) => m.id !== existing.id && !m.isBot && normalizeNicknameKey(m.name) === incomingKey,
+        );
+        if (!takenByOtherHuman) {
+          this.renameCollidingBots(nickname, notices);
+          existing.name = nickname;
+        }
       }
 
       if (wasReplacedByBot && this.state.gameState) {
@@ -762,6 +862,7 @@ export class RoomController {
       this.state.status = 'LOBBY';
       this.state.lobbyName = prepared.name;
       this.state.visibility = prepared.visibility;
+      this.state.listed = prepared.listed;
       this.state.createdAt = prepared.createdAt;
       this.state.settings = cloneSettings(DEFAULT_LOBBY_SETTINGS);
     } else if (params.intent === 'create') {
@@ -778,9 +879,28 @@ export class RoomController {
       );
     }
 
+    if (clientId && this.state.kickedClientIds?.includes(clientId)) {
+      return errorResult('PLAYER_KICKED', PLAYER_KICKED_REJOIN_MESSAGE);
+    }
+
+    if (params.joinMode === 'public_list' && this.state.visibility === 'private') {
+      return errorResult('LOBBY_NOW_PRIVATE', LOBBY_NOW_PRIVATE_MESSAGE);
+    }
+
     if (this.state.members.length >= MAX_PLAYERS) {
       return errorResult('ROOM_FULL', `La stanza è piena (massimo ${MAX_PLAYERS} giocatori).`);
     }
+
+    // Disallow duplicate nicknames among human players in the same room
+    const duplicateHuman = this.state.members.some(
+      (m) => !m.isBot && normalizeNicknameKey(m.name) === incomingKey,
+    );
+    if (duplicateHuman) {
+      return errorResult('NICKNAME_TAKEN', NICKNAME_TAKEN_MESSAGE);
+    }
+
+    // If a bot has the same name, automatically rename the bot instead of blocking the human
+    this.renameCollidingBots(nickname, notices);
 
     const playerId = `p_${this.state.nextMemberSeq}`;
     this.state.nextMemberSeq += 1;
@@ -791,6 +911,7 @@ export class RoomController {
       isBot: false,
       connected: true,
       sessionToken: token,
+      ...(clientId ? { clientId } : {}),
       consecutiveDisconnectedTimeouts: 0,
     });
 
@@ -838,7 +959,7 @@ export class RoomController {
     return { broadcast: true, notices };
   }
 
-  public handleLeave(playerId: string): ControllerResult {
+  public handleLeave(playerId: string, nextHostId?: NextHostChoice): ControllerResult {
     const member = this.findMember(playerId);
     if (!member || member.isBot) {
       return emptyResult();
@@ -865,7 +986,7 @@ export class RoomController {
       }
 
       if (wasHost) {
-        this.transferHostIfNeeded(notices);
+        this.transferHostIfNeeded(notices, undefined, nextHostId);
       }
 
       this.scheduleNextTask();
@@ -904,16 +1025,63 @@ export class RoomController {
     }
 
     if (wasHost) {
-      this.transferHostIfNeeded(notices, member.name);
+      this.transferHostIfNeeded(notices, member.name, nextHostId);
     }
 
     if (this.state.gameState?.phase === 'ROUND_SUMMARY') {
       this.tryAdvanceRoundIfReady(notices);
-    } else if (this.getCurrentActingPlayerId() === playerId) {
+    } else if (
+      this.getCurrentActingPlayerId() === playerId ||
+      this.getConnectedHumanCount() === 0
+    ) {
       this.scheduleNextTask();
     }
 
     return { broadcast: true, notices };
+  }
+
+  public handleUpdateLobbyVisibility(
+    senderId: string,
+    params: { visibility: LobbyVisibility; listed?: boolean },
+  ): ControllerResult {
+    if (this.state.status !== 'LOBBY') {
+      return errorResult(
+        'INVALID_STATE',
+        'Puoi cambiare la visibilità solo nella sala d’attesa.',
+      );
+    }
+    if (this.state.hostId !== senderId) {
+      return errorResult('NOT_HOST', "Solo l'host può cambiare la visibilità della lobby.");
+    }
+    if (!isValidLobbyVisibility(params.visibility)) {
+      return errorResult('INVALID_ACTION', 'Visibilità lobby non valida.');
+    }
+    if (params.listed !== undefined && typeof params.listed !== 'boolean') {
+      return errorResult('INVALID_ACTION', 'Opzione di elenco lobby non valida.');
+    }
+
+    const nextVisibility = params.visibility;
+    const nextListed = resolveLobbyListed(nextVisibility, params.listed);
+    const currentListed = resolveLobbyListed(this.state.visibility, this.state.listed);
+
+    if (this.state.visibility === nextVisibility && currentListed === nextListed) {
+      return emptyResult();
+    }
+
+    this.state.visibility = nextVisibility;
+    this.state.listed = nextListed;
+
+    const noticeText =
+      nextVisibility === 'public'
+        ? 'La lobby è ora Pubblica e visibile in Unisciti.'
+        : nextListed
+          ? 'La lobby è ora Privata (visibile in Unisciti con codice).'
+          : 'La lobby è ora Privata e nascosta dalla lista Unisciti.';
+
+    return {
+      broadcast: true,
+      notices: [this.createNotice(noticeText, 'info')],
+    };
   }
 
   public handleUpdateSettings(
@@ -1078,6 +1246,48 @@ export class RoomController {
     return {
       broadcast: true,
       notices: [this.createNotice(`${target.name} rimosso dalla lobby.`, 'info')],
+    };
+  }
+
+  public handleKickPlayer(senderId: string, targetPlayerId: string): ControllerResult {
+    if (this.state.status !== 'LOBBY') {
+      return errorResult('INVALID_STATE', 'Puoi espellere un giocatore solo nella sala d’attesa.');
+    }
+    if (this.state.hostId !== senderId) {
+      return errorResult('NOT_HOST', "Solo l'host può espellere un giocatore dalla lobby.");
+    }
+    if (targetPlayerId === senderId) {
+      return errorResult('INVALID_ACTION', 'Non puoi espellere te stesso.');
+    }
+
+    const target = this.findMember(targetPlayerId);
+    if (!target || target.isBot) {
+      return errorResult('INVALID_ACTION', 'Puoi espellere solo un altro giocatore umano.');
+    }
+
+    const targetClientId = target.clientId;
+    delete target.sessionToken;
+    this.state.members = this.state.members.filter((m) => m.id !== targetPlayerId);
+    if (this.state.chatRateLimitByPlayer) {
+      delete this.state.chatRateLimitByPlayer[targetPlayerId];
+    }
+
+    if (targetClientId) {
+      const kickedList = this.state.kickedClientIds ?? (this.state.kickedClientIds = []);
+      if (!kickedList.includes(targetClientId)) {
+        kickedList.push(targetClientId);
+      }
+    }
+
+    this.scheduleNextTask();
+
+    return {
+      broadcast: true,
+      notices: [this.createNotice(`${target.name} è stato rimosso dalla lobby.`, 'info')],
+      kickedPlayer: {
+        playerId: targetPlayerId,
+        reason: PLAYER_KICKED_REASON,
+      },
     };
   }
 
@@ -1626,6 +1836,7 @@ export class RoomController {
       roomCode: this.state.roomCode,
       lobbyName: this.state.lobbyName,
       visibility: this.state.visibility,
+      listed: resolveLobbyListed(this.state.visibility, this.state.listed),
       status: this.state.status,
       hostId: this.state.hostId,
       yourPlayerId: playerId,

@@ -10,8 +10,10 @@ import {
   type CardId,
   type ChatMessage,
   type ClientMessage,
+  type JoinMode,
   type LobbySettings,
   type LobbyVisibility,
+  type NextHostChoice,
   type PlayerView,
   type RoomErrorCode,
   type RoomNotice,
@@ -22,6 +24,7 @@ import type { TimerWindow } from '../components/CountdownRing';
 import { recordGameResult, recordRoundStat } from '../storage/statsStorage';
 import {
   clearActiveOnlineSession,
+  getClientId,
   getServerHost,
   resolveSessionToken,
   saveActiveOnlineSession,
@@ -38,14 +41,17 @@ interface ActiveConnectionTarget {
   roomCode: string;
   nickname: string;
   intent: 'create' | 'join';
+  joinMode?: JoinMode;
   lobbyName?: string;
   visibility?: LobbyVisibility;
+  listed?: boolean;
 }
 
 export interface CreateRoomParams {
   nickname: string;
   lobbyName: string;
   visibility: LobbyVisibility;
+  listed?: boolean;
 }
 
 export interface UseOnlineGameResult {
@@ -59,7 +65,7 @@ export interface UseOnlineGameResult {
   advanceAfterTrick: () => void;
   advanceAfterRound: () => void;
   rematch: () => void;
-  exitToMenu: () => void;
+  exitToMenu: (nextHostId?: NextHostChoice) => void;
 
   // Online-specific state and controls
   room: RoomSnapshot | null;
@@ -79,12 +85,14 @@ export interface UseOnlineGameResult {
   trickTimer: TimerWindow | null;
   roundSummaryTimer: TimerWindow | null;
   createRoom: (params: CreateRoomParams) => void;
-  joinRoom: (roomCode: string, nickname: string) => void;
+  joinRoom: (roomCode: string, nickname: string, joinMode?: JoinMode) => void;
   updateSettings: (settings: Partial<LobbySettings>) => void;
+  updateLobbyVisibility: (visibility: LobbyVisibility, listed?: boolean) => void;
   addBot: () => void;
   removeBot: (botId: string) => void;
   setBotDifficulty: (botId: string, difficulty: BotDifficulty) => void;
   removeDisconnected: (playerId: string) => void;
+  kickPlayer: (targetPlayerId: string) => void;
   startGame: () => void;
   replaceDisconnectedWithBot: (playerId: string) => void;
   chatMessages: ChatMessage[];
@@ -197,7 +205,7 @@ export function useOnlineGame(): UseOnlineGameResult {
   }, []);
 
   const createRoom = useCallback(
-    ({ nickname, lobbyName, visibility }: CreateRoomParams) => {
+    ({ nickname, lobbyName, visibility, listed }: CreateRoomParams) => {
       const code = generateRoomCode();
       const safeName = nickname.trim() || 'Ospite';
       setErrorMessage(null);
@@ -217,13 +225,14 @@ export function useOnlineGame(): UseOnlineGameResult {
         intent: 'create',
         lobbyName,
         visibility,
+        listed,
       });
     },
     [resetMatchStatsTracking, clearChatError],
   );
 
   const joinRoom = useCallback(
-    (rawCode: string, nickname: string) => {
+    (rawCode: string, nickname: string, joinMode: JoinMode = 'code') => {
       const code = normalizeRoomCode(rawCode);
       if (!isValidRoomCode(code)) {
         setErrorCode('WRONG_ROOM_CODE');
@@ -242,29 +251,36 @@ export function useOnlineGame(): UseOnlineGameResult {
       hasJoinedOnceRef.current = false;
       resetMatchStatsTracking(code);
       setConnectionStatus('connecting');
-      setTarget({ roomCode: code, nickname: safeName, intent: 'join' });
+      setTarget({ roomCode: code, nickname: safeName, intent: 'join', joinMode });
     },
     [resetMatchStatsTracking, clearChatError],
   );
 
-  const exitToMenu = useCallback(() => {
-    send({ type: 'leave_room' });
-    clearActiveOnlineSession();
-    setUrlRoomParam(null);
-    hasJoinedOnceRef.current = false;
-    setRoom(null);
-    setTarget(null);
-    setConnectionStatus('idle');
-    setNotice(null);
-    setSkipToastMessage(null);
-    setErrorMessage(null);
-    setErrorCode(null);
-    setChatMessages([]);
-    clearChatError();
-    setTurnRemainingSeconds(null);
-    setTrickRemainingSeconds(null);
-    setRoundSummaryRemainingSeconds(null);
-  }, [send, clearChatError]);
+  const exitToMenu = useCallback(
+    (nextHostId?: NextHostChoice) => {
+      const safeNextHostId = typeof nextHostId === 'string' ? nextHostId : undefined;
+      send({
+        type: 'leave_room',
+        ...(safeNextHostId ? { nextHostId: safeNextHostId } : {}),
+      });
+      clearActiveOnlineSession();
+      setUrlRoomParam(null);
+      hasJoinedOnceRef.current = false;
+      setRoom(null);
+      setTarget(null);
+      setConnectionStatus('idle');
+      setNotice(null);
+      setSkipToastMessage(null);
+      setErrorMessage(null);
+      setErrorCode(null);
+      setChatMessages([]);
+      clearChatError();
+      setTurnRemainingSeconds(null);
+      setTrickRemainingSeconds(null);
+      setRoundSummaryRemainingSeconds(null);
+    },
+    [send, clearChatError],
+  );
 
   // Connect & maintain PartySocket lifecycle (React 19 StrictMode safe: never sends leave_room on cleanup!)
   useEffect(() => {
@@ -273,21 +289,28 @@ export function useOnlineGame(): UseOnlineGameResult {
     let cancelled = false;
     let socket: PartySocket | null = null;
     let tokenValue = '';
+    const clientIdValue = getClientId();
 
     const handleOpen = () => {
       if (cancelled || !socket) return;
       setConnectionStatus('connected');
       const activeIntent = hasJoinedOnceRef.current ? 'join' : intentRef.current;
+      const activeJoinMode: JoinMode = hasJoinedOnceRef.current
+        ? 'code'
+        : (target.joinMode ?? 'code');
       socket.send(
         JSON.stringify({
           type: 'join',
           sessionToken: tokenValue,
           nickname: target.nickname,
+          clientId: clientIdValue,
           intent: activeIntent,
+          ...(activeIntent === 'join' ? { joinMode: activeJoinMode } : {}),
           ...(activeIntent === 'create'
             ? {
                 lobbyName: target.lobbyName,
                 visibility: target.visibility,
+                ...(target.listed !== undefined ? { listed: target.listed } : {}),
               }
             : {}),
         } satisfies ClientMessage),
@@ -359,6 +382,36 @@ export function useOnlineGame(): UseOnlineGameResult {
         return;
       }
 
+      if (data.type === 'kicked') {
+        cancelled = true;
+        clearActiveOnlineSession();
+        setUrlRoomParam(null);
+        hasJoinedOnceRef.current = false;
+        if (socket) {
+          socket.removeEventListener('open', handleOpen);
+          socket.removeEventListener('message', handleMessage);
+          socket.removeEventListener('close', handleClose);
+          socket.removeEventListener('error', handleError);
+          socket.close(1000, 'Kicked');
+          if (socketRef.current === socket) {
+            socketRef.current = null;
+          }
+        }
+        setRoom(null);
+        setTarget(null);
+        setConnectionStatus('idle');
+        setNotice(null);
+        setSkipToastMessage(null);
+        setChatMessages([]);
+        clearChatError();
+        setTurnRemainingSeconds(null);
+        setTrickRemainingSeconds(null);
+        setRoundSummaryRemainingSeconds(null);
+        setErrorCode('PLAYER_KICKED');
+        setErrorMessage(data.reason || "Sei stato rimosso dalla lobby dall'host.");
+        return;
+      }
+
       if (data.type === 'error') {
         if (data.code === 'CHAT_RATE_LIMITED') {
           setChatError(data.message);
@@ -403,8 +456,9 @@ export function useOnlineGame(): UseOnlineGameResult {
     const handleClose = (event: CloseEvent) => {
       if (cancelled) return;
       // 4000 = Superseded by another connection for the same playerId
-      if (event.code === 4000) {
-        setConnectionStatus('disconnected');
+      // 4001 = Kicked by host (do not auto-reconnect)
+      if (event.code === 4000 || event.code === 4001) {
+        setConnectionStatus(event.code === 4001 ? 'idle' : 'disconnected');
         socket?.close();
         return;
       }
@@ -562,6 +616,15 @@ export function useOnlineGame(): UseOnlineGameResult {
     (settings: Partial<LobbySettings>) => send({ type: 'update_settings', settings }),
     [send],
   );
+  const updateLobbyVisibility = useCallback(
+    (visibility: LobbyVisibility, listed?: boolean) =>
+      send({
+        type: 'update_lobby_visibility',
+        visibility,
+        ...(listed !== undefined ? { listed } : {}),
+      }),
+    [send],
+  );
   const addBot = useCallback(() => send({ type: 'add_bot' }), [send]);
   const removeBot = useCallback((botId: string) => send({ type: 'remove_bot', botId }), [send]);
   const setBotDifficulty = useCallback(
@@ -571,6 +634,10 @@ export function useOnlineGame(): UseOnlineGameResult {
   );
   const removeDisconnected = useCallback(
     (playerId: string) => send({ type: 'remove_disconnected', playerId }),
+    [send],
+  );
+  const kickPlayer = useCallback(
+    (targetPlayerId: string) => send({ type: 'kick_player', targetPlayerId }),
     [send],
   );
   const startGame = useCallback(() => send({ type: 'start_game' }), [send]);
@@ -647,10 +714,12 @@ export function useOnlineGame(): UseOnlineGameResult {
     createRoom,
     joinRoom,
     updateSettings,
+    updateLobbyVisibility,
     addBot,
     removeBot,
     setBotDifficulty,
     removeDisconnected,
+    kickPlayer,
     startGame,
     replaceDisconnectedWithBot,
     chatMessages,

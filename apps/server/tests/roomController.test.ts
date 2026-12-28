@@ -14,6 +14,10 @@ import {
   CHAT_RATE_LIMIT_WINDOW_MS,
   DISCONNECTED_FIRST_TURN_FALLBACK_MS,
   DISCONNECTED_GRACE_MS,
+  LOBBY_NOW_PRIVATE_MESSAGE,
+  NICKNAME_TAKEN_MESSAGE,
+  PLAYER_KICKED_REASON,
+  PLAYER_KICKED_REJOIN_MESSAGE,
   RoomController,
   ROUND_SUMMARY_TIMEOUT_MS,
 } from '../src/roomController.js';
@@ -788,5 +792,387 @@ describe('RoomController', () => {
     const recovered = ctrl.handleChatSend(p1, 'Di nuovo attivo');
     expect(recovered.error).toBeUndefined();
     expect(recovered.chatMessage?.text).toBe('Di nuovo attivo');
+  });
+
+  it('rejects duplicate human nicknames (trimmed, collapsed, case-insensitive) while allowing valid reconnects and auto-renaming colliding bots', () => {
+    const ctrl = new RoomController('DUP22', null, { rng: () => 0.1 });
+    const hostId = ctrl.handleJoin({
+      sessionToken: 'tok_host',
+      nickname: 'Mario Rossi',
+      intent: 'create',
+      lobbyName: 'Tavolo Test',
+      visibility: 'public',
+    }).joinedPlayerId!;
+
+    // Add a bot (first bot name in list is 'Marco')
+    expect(ctrl.handleAddBot(hostId).error).toBeUndefined();
+    const botBefore = ctrl.getSnapshotForPlayer(hostId)!.members.find((m) => m.isBot)!;
+    expect(botBefore.name).toBe('Marco');
+
+    // Another human tries to join with same nickname (different case & extra spaces) -> rejected
+    const dupHuman = ctrl.handleJoin({
+      sessionToken: 'tok_intruder',
+      nickname: '  mario   ROSSI  ',
+      intent: 'join',
+    });
+    expect(dupHuman.error).toEqual({
+      code: 'NICKNAME_TAKEN',
+      message: NICKNAME_TAKEN_MESSAGE,
+    });
+    expect(dupHuman.joinedPlayerId).toBeUndefined();
+
+    // Same human reconnecting with their valid sessionToken is NOT blocked
+    const reconnectSelf = ctrl.handleJoin({
+      sessionToken: 'tok_host',
+      nickname: 'Mario Rossi',
+      intent: 'join',
+    });
+    expect(reconnectSelf.error).toBeUndefined();
+    expect(reconnectSelf.joinedPlayerId).toBe(hostId);
+
+    // New human joining with the exact name of an existing bot ('  marco ') succeeds & auto-renames the bot
+    const humanNamedMarco = ctrl.handleJoin({
+      sessionToken: 'tok_marco',
+      nickname: '  marco  ',
+      intent: 'join',
+    });
+    expect(humanNamedMarco.error).toBeUndefined();
+    expect(humanNamedMarco.joinedPlayerId).toBeDefined();
+    expect(
+      humanNamedMarco.notices.some((n) => n.message.includes('Il bot Marco è stato rinominato')),
+    ).toBe(true);
+
+    const snap = ctrl.getSnapshotForPlayer(hostId)!;
+    const joinedHuman = snap.members.find((m) => m.id === humanNamedMarco.joinedPlayerId)!;
+    const renamedBot = snap.members.find((m) => m.id === botBefore.id)!;
+    expect(joinedHuman.name).toBe('marco');
+    expect(renamedBot.name).not.toBe('Marco');
+    expect(renamedBot.name.toLowerCase()).not.toBe('marco');
+    expect(renamedBot.name.toLowerCase()).not.toBe('mario rossi');
+
+    // Reconnecting human attempting to switch nickname to another human's name keeps their previous name
+    const sneakyReconnect = ctrl.handleJoin({
+      sessionToken: 'tok_marco',
+      nickname: 'MARIO ROSSI',
+      intent: 'join',
+    });
+    expect(sneakyReconnect.error).toBeUndefined();
+    expect(
+      ctrl.getSnapshotForPlayer(hostId)!.members.find((m) => m.id === joinedHuman.id)!.name,
+    ).toBe('marco');
+  });
+
+  it('lets only the host toggle visibility (public <-> private) and listed flag in LOBBY and updates snapshot & directory metadata', () => {
+    const ctrl = new RoomController('VIS44', null, { rng: () => 0.1 });
+    const p1 = ctrl.handleJoin({
+      sessionToken: 'tok_1',
+      nickname: 'Alice',
+      intent: 'create',
+      lobbyName: 'Tavolo Visibilità',
+      visibility: 'private',
+      listed: false,
+    }).joinedPlayerId!;
+    const p2 = ctrl.handleJoin({
+      sessionToken: 'tok_2',
+      nickname: 'Bob',
+      intent: 'join',
+    }).joinedPlayerId!;
+
+    expect(ctrl.getSnapshotForPlayer(p1)!.visibility).toBe('private');
+    expect(ctrl.getSnapshotForPlayer(p1)!.listed).toBe(false);
+    expect(ctrl.getDirectoryMetadata()!.listed).toBe(false);
+
+    // Non-host cannot change visibility
+    expect(
+      ctrl.handleUpdateLobbyVisibility(p2, { visibility: 'public' }).error?.code,
+    ).toBe('NOT_HOST');
+
+    // Host switches private (hidden) -> private (listed)
+    const toListed = ctrl.handleUpdateLobbyVisibility(p1, {
+      visibility: 'private',
+      listed: true,
+    });
+    expect(toListed.error).toBeUndefined();
+    expect(toListed.broadcast).toBe(true);
+    expect(ctrl.getSnapshotForPlayer(p2)!.visibility).toBe('private');
+    expect(ctrl.getSnapshotForPlayer(p2)!.listed).toBe(true);
+    expect(ctrl.getDirectoryMetadata()!.listed).toBe(true);
+
+    // Repeating same visibility+listed is a silent no-op
+    const noop = ctrl.handleUpdateLobbyVisibility(p1, { visibility: 'private', listed: true });
+    expect(noop.broadcast).toBe(false);
+    expect(noop.notices).toHaveLength(0);
+
+    // Host switches to public (even if listed: false is sent, public forces listed: true)
+    const toPublic = ctrl.handleUpdateLobbyVisibility(p1, {
+      visibility: 'public',
+      listed: false,
+    });
+    expect(toPublic.error).toBeUndefined();
+    expect(toPublic.broadcast).toBe(true);
+    expect(ctrl.getSnapshotForPlayer(p1)!.visibility).toBe('public');
+    expect(ctrl.getSnapshotForPlayer(p1)!.listed).toBe(true);
+    expect(ctrl.getDirectoryMetadata()!.visibility).toBe('public');
+    expect(ctrl.getDirectoryMetadata()!.listed).toBe(true);
+
+    // Once game starts, visibility can no longer be changed
+    expect(ctrl.handleStartGame(p1).error).toBeUndefined();
+    expect(
+      ctrl.handleUpdateLobbyVisibility(p1, { visibility: 'private', listed: false }).error?.code,
+    ).toBe('INVALID_STATE');
+  });
+
+  it('supports targeted and random host transfer on voluntary leave in LOBBY and PLAYING while keeping automatic disconnect transfer', () => {
+    // 1. Targeted transfer in LOBBY
+    const ctrlLobby = new RoomController('HST11', null, { rng: () => 0.99 });
+    const a = ctrlLobby.handleJoin({ sessionToken: 'tok_a', nickname: 'Alice', intent: 'create' }).joinedPlayerId!;
+    const b = ctrlLobby.handleJoin({ sessionToken: 'tok_b', nickname: 'Bob', intent: 'join' }).joinedPlayerId!;
+    const c = ctrlLobby.handleJoin({ sessionToken: 'tok_c', nickname: 'Carla', intent: 'join' }).joinedPlayerId!;
+    expect(ctrlLobby.getHostId()).toBe(a);
+
+    const targetedLeave = ctrlLobby.handleLeave(a, c);
+    expect(targetedLeave.broadcast).toBe(true);
+    expect(ctrlLobby.getHostId()).toBe(c);
+    expect(targetedLeave.notices.some((n) => n.message.includes('Carla'))).toBe(true);
+
+    // 2. Random transfer in LOBBY (rng = 0.99 picks last connected human)
+    const d = ctrlLobby.handleJoin({ sessionToken: 'tok_d', nickname: 'Dario', intent: 'join' }).joinedPlayerId!;
+    const randomLeave = ctrlLobby.handleLeave(c, 'random');
+    expect(randomLeave.broadcast).toBe(true);
+    expect(ctrlLobby.getHostId()).toBe(d); // connectedHumans = [b, d], rng=0.99 => idx 1 (d)
+
+    // 3. Invalid/disconnected nextHostId falls back automatically to first connected human
+    ctrlLobby.handleDisconnect(b);
+    const e = ctrlLobby.handleJoin({ sessionToken: 'tok_e', nickname: 'Elena', intent: 'join' }).joinedPlayerId!;
+    const fallbackLeave = ctrlLobby.handleLeave(d, b); // b is disconnected
+    expect(fallbackLeave.broadcast).toBe(true);
+    expect(ctrlLobby.getHostId()).toBe(e);
+
+    // 4. Targeted & random transfer during PLAYING
+    const ctrlGame = new RoomController('HST22', null, { rng: () => 0.99 });
+    const g1 = ctrlGame.handleJoin({ sessionToken: 'tok_g1', nickname: 'Alice', intent: 'create' }).joinedPlayerId!;
+    const g2 = ctrlGame.handleJoin({ sessionToken: 'tok_g2', nickname: 'Bob', intent: 'join' }).joinedPlayerId!;
+    const g3 = ctrlGame.handleJoin({ sessionToken: 'tok_g3', nickname: 'Carla', intent: 'join' }).joinedPlayerId!;
+    const g4 = ctrlGame.handleJoin({ sessionToken: 'tok_g4', nickname: 'Dario', intent: 'join' }).joinedPlayerId!;
+    expect(ctrlGame.handleStartGame(g1).error).toBeUndefined();
+
+    const gameTargeted = ctrlGame.handleLeave(g1, g3);
+    expect(gameTargeted.broadcast).toBe(true);
+    expect(ctrlGame.getHostId()).toBe(g3);
+    expect(ctrlGame.getSnapshotForPlayer(g3)!.members.find((m) => m.id === g1)!.isBot).toBe(true);
+
+    // Random transfer during PLAYING (connectedHumans remaining = [g2, g4], rng=0.99 => g4)
+    const gameRandom = ctrlGame.handleLeave(g3, 'random');
+    expect(gameRandom.broadcast).toBe(true);
+    expect(ctrlGame.getHostId()).toBe(g4);
+    expect(g2).toBeDefined();
+
+    // 5. Involuntary disconnect keeps automatic fallback (first connected human)
+    const ctrlDisc = new RoomController('HST33', null, { rng: () => 0.99 });
+    const d1 = ctrlDisc.handleJoin({ sessionToken: 'tok_d1', nickname: 'Alice', intent: 'create' }).joinedPlayerId!;
+    const d2 = ctrlDisc.handleJoin({ sessionToken: 'tok_d2', nickname: 'Bob', intent: 'join' }).joinedPlayerId!;
+    ctrlDisc.handleJoin({ sessionToken: 'tok_d3', nickname: 'Carla', intent: 'join' });
+    ctrlDisc.handleDisconnect(d1);
+    expect(ctrlDisc.getHostId()).toBe(d2);
+  });
+
+  it('rejects public_list join with LOBBY_NOW_PRIVATE after lobby turns private, while allowing code joins and sessionToken reconnects', () => {
+    const ctrl = new RoomController('PRV55', null, { rng: () => 0.1 });
+    const hostId = ctrl.handleJoin({
+      sessionToken: 'tok_host',
+      nickname: 'Alice',
+      clientId: 'cid_host',
+      intent: 'create',
+      lobbyName: 'Tavolo Aperto',
+      visibility: 'public',
+    }).joinedPlayerId!;
+
+    const existingGuestId = ctrl.handleJoin({
+      sessionToken: 'tok_bob',
+      nickname: 'Bob',
+      clientId: 'cid_bob',
+      joinMode: 'public_list',
+      intent: 'join',
+    }).joinedPlayerId!;
+    expect(existingGuestId).toBeDefined();
+
+    // Host switches lobby from public -> private
+    const switched = ctrl.handleUpdateLobbyVisibility(hostId, {
+      visibility: 'private',
+      listed: true,
+    });
+    expect(switched.error).toBeUndefined();
+    expect(ctrl.getSnapshotForPlayer(hostId)!.visibility).toBe('private');
+
+    // New user with stale public list entry (joinMode: 'public_list') is rejected
+    const stalePublicJoin = ctrl.handleJoin({
+      sessionToken: 'tok_carla',
+      nickname: 'Carla',
+      clientId: 'cid_carla',
+      joinMode: 'public_list',
+      intent: 'join',
+    });
+    expect(stalePublicJoin.error).toEqual({
+      code: 'LOBBY_NOW_PRIVATE',
+      message: LOBBY_NOW_PRIVATE_MESSAGE,
+    });
+    expect(stalePublicJoin.joinedPlayerId).toBeUndefined();
+
+    // Same new user entering with the room code (joinMode: 'code') succeeds
+    const codeJoin = ctrl.handleJoin({
+      sessionToken: 'tok_carla',
+      nickname: 'Carla',
+      clientId: 'cid_carla',
+      joinMode: 'code',
+      intent: 'join',
+    });
+    expect(codeJoin.error).toBeUndefined();
+    expect(codeJoin.joinedPlayerId).toBeDefined();
+
+    // Existing disconnected player reconnecting via valid sessionToken is NOT blocked even with joinMode: 'public_list'
+    ctrl.handleDisconnect(existingGuestId);
+    const reconnect = ctrl.handleJoin({
+      sessionToken: 'tok_bob',
+      nickname: 'Bob',
+      clientId: 'cid_bob',
+      joinMode: 'public_list',
+      intent: 'join',
+    });
+    expect(reconnect.error).toBeUndefined();
+    expect(reconnect.joinedPlayerId).toBe(existingGuestId);
+  });
+
+  it('allows only the host to kick human players in LOBBY, blocks re-entry via persisted kickedClientIds, and clears on room close', () => {
+    const ctrl = new RoomController('KCK77', null, { rng: () => 0.1 });
+    const hostId = ctrl.handleJoin({
+      sessionToken: 'tok_host',
+      nickname: 'Alice',
+      clientId: 'cid_host',
+      intent: 'create',
+      lobbyName: 'Tavolo Kick',
+      visibility: 'public',
+    }).joinedPlayerId!;
+
+    const bobId = ctrl.handleJoin({
+      sessionToken: 'tok_bob',
+      nickname: 'Bob',
+      clientId: 'cid_bob',
+      joinMode: 'public_list',
+      intent: 'join',
+    }).joinedPlayerId!;
+
+    const carlaId = ctrl.handleJoin({
+      sessionToken: 'tok_carla',
+      nickname: 'Carla',
+      clientId: 'cid_carla',
+      joinMode: 'code',
+      intent: 'join',
+    }).joinedPlayerId!;
+
+    expect(ctrl.handleAddBot(hostId).error).toBeUndefined();
+    const botId = ctrl.getSnapshotForPlayer(hostId)!.members.find((m) => m.isBot)!.id;
+
+    // Non-host cannot kick
+    expect(ctrl.handleKickPlayer(bobId, carlaId).error?.code).toBe('NOT_HOST');
+
+    // Host cannot kick self or a bot
+    expect(ctrl.handleKickPlayer(hostId, hostId).error?.code).toBe('INVALID_ACTION');
+    expect(ctrl.handleKickPlayer(hostId, botId).error?.code).toBe('INVALID_ACTION');
+
+    // Host kicks connected player Bob
+    const kickBob = ctrl.handleKickPlayer(hostId, bobId);
+    expect(kickBob.error).toBeUndefined();
+    expect(kickBob.broadcast).toBe(true);
+    expect(kickBob.kickedPlayer).toEqual({
+      playerId: bobId,
+      reason: PLAYER_KICKED_REASON,
+    });
+    expect(kickBob.notices.some((n) => n.message === 'Bob è stato rimosso dalla lobby.')).toBe(
+      true,
+    );
+    expect(ctrl.hasSessionToken('tok_bob')).toBe(false);
+    expect(ctrl.getSnapshotForPlayer(hostId)!.members.some((m) => m.id === bobId)).toBe(false);
+    expect(ctrl.getDirectoryMetadata()!.humanCount).toBe(2);
+
+    // Rehydrate from persisted state to ensure kickedClientIds survives hibernation
+    const rehydrated = new RoomController('KCK77', ctrl.getState(), { rng: () => 0.1 });
+
+    // Kicked clientId cannot rejoin via public_list OR via code, even with new sessionToken & nickname
+    const rejoinPublic = rehydrated.handleJoin({
+      sessionToken: 'tok_bob_new_1',
+      nickname: 'NuovoBob',
+      clientId: 'cid_bob',
+      joinMode: 'public_list',
+      intent: 'join',
+    });
+    expect(rejoinPublic.error).toEqual({
+      code: 'PLAYER_KICKED',
+      message: PLAYER_KICKED_REJOIN_MESSAGE,
+    });
+
+    const rejoinCode = rehydrated.handleJoin({
+      sessionToken: 'tok_bob_new_2',
+      nickname: 'AltroNome',
+      clientId: 'cid_bob',
+      joinMode: 'code',
+      intent: 'join',
+    });
+    expect(rejoinCode.error).toEqual({
+      code: 'PLAYER_KICKED',
+      message: PLAYER_KICKED_REJOIN_MESSAGE,
+    });
+
+    // Another user with a different clientId can still join
+    const darioRes = rehydrated.handleJoin({
+      sessionToken: 'tok_dario',
+      nickname: 'Dario',
+      clientId: 'cid_dario',
+      joinMode: 'public_list',
+      intent: 'join',
+    });
+    expect(darioRes.error).toBeUndefined();
+    expect(darioRes.joinedPlayerId).toBeDefined();
+
+    // Host can also kick a disconnected human player (Carla) and block their clientId
+    rehydrated.handleDisconnect(carlaId);
+    const kickCarla = rehydrated.handleKickPlayer(hostId, carlaId);
+    expect(kickCarla.error).toBeUndefined();
+    expect(kickCarla.kickedPlayer?.playerId).toBe(carlaId);
+    expect(
+      rehydrated.handleJoin({
+        sessionToken: 'tok_carla_2',
+        nickname: 'Carla',
+        clientId: 'cid_carla',
+        joinMode: 'code',
+        intent: 'join',
+      }).error?.code,
+    ).toBe('PLAYER_KICKED');
+
+    // Kick is disallowed once game starts (PLAYING phase)
+    expect(rehydrated.handleStartGame(hostId).error).toBeUndefined();
+    expect(rehydrated.handleKickPlayer(hostId, darioRes.joinedPlayerId!).error?.code).toBe(
+      'INVALID_STATE',
+    );
+
+    // Closing the room clears kickedClientIds
+    const closeCtrl = new RoomController('KCK88', null, { rng: () => 0.1 });
+    const h = closeCtrl.handleJoin({
+      sessionToken: 'tok_h',
+      nickname: 'Host',
+      clientId: 'cid_h',
+      intent: 'create',
+    }).joinedPlayerId!;
+    const g = closeCtrl.handleJoin({
+      sessionToken: 'tok_g',
+      nickname: 'Guest',
+      clientId: 'cid_g',
+      intent: 'join',
+    }).joinedPlayerId!;
+    expect(closeCtrl.handleKickPlayer(h, g).error).toBeUndefined();
+    expect(closeCtrl.getState().kickedClientIds).toEqual(['cid_g']);
+
+    const leaveLast = closeCtrl.handleLeave(h);
+    expect(leaveLast.shouldClearStorage).toBe(true);
+    expect(closeCtrl.getState().kickedClientIds).toEqual([]);
   });
 });

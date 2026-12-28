@@ -63,7 +63,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function directoryMetadataSignature(meta: RoomDirectoryMetadata): string {
-  return `${meta.status}|${meta.humanCount}|${meta.botCount}|${meta.hostName}|${meta.name}|${meta.visibility}`;
+  return `${meta.status}|${meta.humanCount}|${meta.botCount}|${meta.hostName}|${meta.name}|${meta.visibility}|${meta.listed}`;
 }
 
 function parseClientMessage(raw: WSMessage): ClientMessage | null {
@@ -98,6 +98,7 @@ export class ScommessataRoom extends Server<Env> {
   };
 
   private controller!: RoomController;
+  private knownRoomCode = '';
   private lastDirectorySyncAt = 0;
   private lastDirectorySignature = '';
   private creatingRoom = false;
@@ -105,23 +106,56 @@ export class ScommessataRoom extends Server<Env> {
   /**
    * Resolves the room code safely across all DO wake-up paths.
    * Crucially, when waking from hibernation via `alarm()`, partyserver has NOT yet
-   * populated `this.#_name` during `onStart()`, so reading `this.name` directly throws.
-   * We prefer persisted `saved.roomCode` and hibernated WebSocket metadata first.
+   * populated `this.#_name` during `onStart()` / `onAlarm()`, so reading `this.name`
+   * directly throws. We prefer persisted `saved.roomCode`, the active controller's
+   * room code, cached `knownRoomCode`, and hibernated WebSocket metadata first.
    */
   private safeGetRoomCode(saved?: RoomInternalState | null): string {
     if (saved?.roomCode) {
-      return normalizeRoomCode(saved.roomCode);
+      const normalized = normalizeRoomCode(saved.roomCode);
+      if (normalized) this.knownRoomCode = normalized;
+      return normalized;
+    }
+    const controllerCode = this.controller?.getState().roomCode;
+    if (controllerCode) {
+      const normalized = normalizeRoomCode(controllerCode);
+      if (normalized) this.knownRoomCode = normalized;
+      return normalized;
+    }
+    if (this.knownRoomCode) {
+      return this.knownRoomCode;
     }
     for (const conn of this.getConnections<ConnState>()) {
       if (conn.server) {
-        return normalizeRoomCode(conn.server);
+        const normalized = normalizeRoomCode(conn.server);
+        if (normalized) this.knownRoomCode = normalized;
+        return normalized;
       }
     }
     try {
-      return normalizeRoomCode(this.name);
+      const normalized = normalizeRoomCode(this.name);
+      if (normalized) this.knownRoomCode = normalized;
+      return normalized;
     } catch {
       return '';
     }
+  }
+
+  /**
+   * Lightweight RPC used by `/api/lobbies/verify-code` to verify that a listed
+   * room still exists in Durable Object storage (auto-healing stale directory entries).
+   */
+  public async getRoomExistence(): Promise<{ exists: boolean; status?: 'LOBBY' | 'PLAYING' }> {
+    if (this.controller) {
+      return this.controller.isInitialized()
+        ? { exists: true, status: this.controller.getState().status }
+        : { exists: false };
+    }
+    const saved = await this.ctx.storage.get<RoomInternalState>(STORAGE_KEY);
+    if (!saved?.initialized) {
+      return { exists: false };
+    }
+    return { exists: true, status: saved.status };
   }
 
   private getConnectedPlayerIds(): Set<string> {
@@ -147,6 +181,20 @@ export class ScommessataRoom extends Server<Env> {
       if (conn.id !== currentConnId && conn.state?.playerId === playerId) {
         try {
           conn.close(4000, 'Superseded');
+        } catch {
+          // Ignore close errors on stale socket
+        }
+      }
+    }
+  }
+
+  private kickPlayerConnections(playerId: string, reason: string): void {
+    for (const conn of this.getConnections<ConnState>()) {
+      if (conn.state?.playerId === playerId) {
+        sendJson(conn, { type: 'kicked', reason });
+        conn.setState({});
+        try {
+          conn.close(4001, 'Kicked');
         } catch {
           // Ignore close errors on stale socket
         }
@@ -250,6 +298,8 @@ export class ScommessataRoom extends Server<Env> {
       const changed = this.controller.reconcileConnectedPlayers(this.getConnectedPlayerIds());
       if (changed) {
         await this.ctx.storage.put(STORAGE_KEY, this.controller.getState());
+        this.broadcastResult({ broadcast: true, notices: [] });
+        this.ctx.waitUntil(this.syncDirectory());
       }
 
       // Ensure a pending scheduled task always has an armed DO alarm (never runs handleAlarm
@@ -257,7 +307,7 @@ export class ScommessataRoom extends Server<Env> {
       const nextAlarmMs = this.controller.getNextAlarmMs();
       if (nextAlarmMs !== null) {
         const existingAlarm = await this.ctx.storage.getAlarm();
-        if (existingAlarm === null) {
+        if (existingAlarm === null || (changed && existingAlarm > nextAlarmMs)) {
           await this.ctx.storage.setAlarm(Math.max(Date.now(), nextAlarmMs));
         }
       }
@@ -292,6 +342,10 @@ export class ScommessataRoom extends Server<Env> {
         return;
       }
 
+      const clientId = typeof msg.clientId === 'string' ? msg.clientId : undefined;
+      const joinMode =
+        msg.joinMode === 'public_list' || msg.joinMode === 'code' ? msg.joinMode : undefined;
+
       const isExistingSession = this.controller.hasSessionToken(msg.sessionToken);
       const isCreatingNewRoom =
         !this.controller.isInitialized() && !isExistingSession && msg.intent !== 'join';
@@ -311,6 +365,7 @@ export class ScommessataRoom extends Server<Env> {
           nickname: msg.nickname,
           lobbyName: msg.lobbyName,
           visibility: msg.visibility,
+          listed: msg.listed,
         });
         if (!prepared.ok) {
           sendJson(connection, {
@@ -332,6 +387,7 @@ export class ScommessataRoom extends Server<Env> {
                 roomCode: prepared.roomCode,
                 name: prepared.name,
                 visibility: prepared.visibility,
+                listed: prepared.listed,
                 status: 'waiting',
                 humanCount: 1,
                 botCount: 0,
@@ -371,9 +427,12 @@ export class ScommessataRoom extends Server<Env> {
           const result = this.controller.handleJoin({
             sessionToken: msg.sessionToken,
             nickname: msg.nickname,
+            clientId,
+            joinMode,
             intent: msg.intent,
             lobbyName: prepared.name,
             visibility: prepared.visibility,
+            listed: prepared.listed,
           });
 
           if (result.error || !result.joinedPlayerId) {
@@ -407,12 +466,21 @@ export class ScommessataRoom extends Server<Env> {
       const result = this.controller.handleJoin({
         sessionToken: msg.sessionToken,
         nickname: msg.nickname,
+        clientId,
+        joinMode,
         intent: msg.intent,
         lobbyName: msg.lobbyName,
         visibility: msg.visibility,
+        listed: msg.listed,
       });
 
       if (result.error || !result.joinedPlayerId) {
+        if (result.error?.code === 'ROOM_NOT_FOUND') {
+          await this.syncDirectory({
+            unregister: true,
+            roomCodeOverride: this.safeGetRoomCode(),
+          });
+        }
         sendJson(connection, {
           type: 'error',
           code: result.error?.code ?? 'INVALID_ACTION',
@@ -447,6 +515,12 @@ export class ScommessataRoom extends Server<Env> {
     switch (msg.type) {
       case 'update_settings':
         result = this.controller.handleUpdateSettings(playerId, msg.settings ?? {});
+        break;
+      case 'update_lobby_visibility':
+        result = this.controller.handleUpdateLobbyVisibility(playerId, {
+          visibility: msg.visibility,
+          listed: msg.listed,
+        });
         break;
       case 'add_bot':
         result = this.controller.handleAddBot(playerId);
@@ -483,6 +557,17 @@ export class ScommessataRoom extends Server<Env> {
           return;
         }
         result = this.controller.handleRemoveDisconnected(playerId, msg.playerId);
+        break;
+      case 'kick_player':
+        if (typeof msg.targetPlayerId !== 'string') {
+          sendJson(connection, {
+            type: 'error',
+            code: 'INVALID_MESSAGE',
+            message: 'ID giocatore mancante.',
+          });
+          return;
+        }
+        result = this.controller.handleKickPlayer(playerId, msg.targetPlayerId);
         break;
       case 'start_game':
         result = this.controller.handleStartGame(playerId);
@@ -524,10 +609,12 @@ export class ScommessataRoom extends Server<Env> {
       case 'return_to_lobby':
         result = this.controller.handleReturnToLobby(playerId);
         break;
-      case 'leave_room':
-        result = this.controller.handleLeave(playerId);
+      case 'leave_room': {
+        const nextHostId = typeof msg.nextHostId === 'string' ? msg.nextHostId : undefined;
+        result = this.controller.handleLeave(playerId, nextHostId);
         connection.setState({});
         break;
+      }
       case 'chat_send':
         if (typeof msg.text !== 'string') {
           return;
@@ -556,6 +643,7 @@ export class ScommessataRoom extends Server<Env> {
       !result.broadcast &&
       result.notices.length === 0 &&
       !result.chatMessage &&
+      !result.kickedPlayer &&
       !result.shouldClearStorage
     ) {
       return;
@@ -566,6 +654,9 @@ export class ScommessataRoom extends Server<Env> {
       unregister: Boolean(result.shouldClearStorage),
       roomCodeOverride: roomCodeBefore,
     });
+    if (result.kickedPlayer) {
+      this.kickPlayerConnections(result.kickedPlayer.playerId, result.kickedPlayer.reason);
+    }
     this.broadcastResult(result);
   }
 
@@ -590,7 +681,14 @@ export class ScommessataRoom extends Server<Env> {
   }
 
   override async onAlarm(): Promise<void> {
-    if (!this.controller.isInitialized()) return;
+    if (!this.controller.isInitialized()) {
+      await this.ctx.storage.deleteAlarm();
+      const staleCode = this.safeGetRoomCode();
+      if (staleCode) {
+        await this.syncDirectory({ unregister: true, roomCodeOverride: staleCode });
+      }
+      return;
+    }
 
     const dueAt = this.controller.getNextAlarmMs();
     if (dueAt === null) {
@@ -670,6 +768,31 @@ export default {
       });
 
       if (verification.ok) {
+        const roomStub = env.ScommessataRoom.get(
+          env.ScommessataRoom.idFromName(verification.roomCode),
+        );
+        const roomStatus = await roomStub.getRoomExistence();
+        if (!roomStatus.exists) {
+          await getLobbyDirectoryStub(env).unregisterLobby(verification.roomCode);
+          return jsonResponse(
+            {
+              ok: false,
+              code: 'ROOM_NOT_FOUND' satisfies RoomErrorCode,
+              message: 'Questa lobby non è più attiva.',
+            },
+            404,
+          );
+        }
+        if (roomStatus.status === 'PLAYING') {
+          return jsonResponse(
+            {
+              ok: false,
+              code: 'GAME_ALREADY_STARTED' satisfies RoomErrorCode,
+              message: 'La partita in questa lobby è già iniziata.',
+            },
+            409,
+          );
+        }
         return jsonResponse(verification, 200);
       }
 

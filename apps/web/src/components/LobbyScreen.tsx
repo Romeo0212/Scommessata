@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
@@ -8,6 +8,7 @@ import {
   Clock,
   Copy,
   Crown,
+  EyeOff,
   Globe,
   Link2,
   Lock,
@@ -22,11 +23,14 @@ import type {
   BotDifficulty,
   EndConditionMode,
   LobbySettings,
+  LobbyVisibility,
+  NextHostChoice,
   RoomNotice,
   RoomSnapshot,
   TrickPauseMode,
   TurnTimerSeconds,
 } from '@scommessata/engine';
+import { HostTransferModal } from './HostTransferModal';
 import { ChatToggleButton, type RoomChatButtonControl } from './RoomChat';
 
 interface LobbyScreenProps {
@@ -38,13 +42,14 @@ interface LobbyScreenProps {
   chat: RoomChatButtonControl;
   onDismissNotice: () => void;
   onUpdateSettings: (partial: Partial<LobbySettings>) => void;
+  onUpdateLobbyVisibility: (visibility: LobbyVisibility, listed?: boolean) => void;
   onAddBot: () => void;
   onRemoveBot: (botId: string) => void;
   onSetBotDifficulty: (botId: string, difficulty: BotDifficulty) => void;
-  onRemoveDisconnected: (playerId: string) => void;
+  onKickPlayer: (playerId: string) => void;
   onStartGame: () => void;
   onOpenRules: () => void;
-  onLeave: () => void;
+  onLeave: (nextHostId?: NextHostChoice) => void;
 }
 
 const CONNECTION_STATUS_LABELS: Record<LobbyScreenProps['connectionStatus'], string> = {
@@ -113,10 +118,11 @@ export function LobbyScreen({
   chat,
   onDismissNotice,
   onUpdateSettings,
+  onUpdateLobbyVisibility,
   onAddBot,
   onRemoveBot,
   onSetBotDifficulty,
-  onRemoveDisconnected,
+  onKickPlayer,
   onStartGame,
   onOpenRules,
   onLeave,
@@ -124,10 +130,42 @@ export function LobbyScreen({
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copyStatusText, setCopyStatusText] = useState('');
+  const [showHostTransferModal, setShowHostTransferModal] = useState(false);
+  const [confirmKickPlayerId, setConfirmKickPlayerId] = useState<string | null>(null);
 
   const canStart = isHost && room.members.length >= 2 && room.members.length <= 8;
   const canAddBot = isHost && room.members.length < 8;
   const settings = room.settings;
+
+  const otherConnectedHumans = useMemo(
+    () =>
+      room.members
+        .filter((m) => !m.isBot && m.connected && m.id !== playerId)
+        .map((m) => ({ id: m.id, name: m.name })),
+    [room.members, playerId],
+  );
+
+  useEffect(() => {
+    if (showHostTransferModal && (!isHost || otherConnectedHumans.length < 2)) {
+      setShowHostTransferModal(false);
+    }
+  }, [showHostTransferModal, isHost, otherConnectedHumans.length]);
+
+  useEffect(() => {
+    if (!confirmKickPlayerId) return;
+    const target = room.members.find((m) => m.id === confirmKickPlayerId);
+    if (!isHost || !target || target.isBot || !target.connected || target.id === playerId) {
+      setConfirmKickPlayerId(null);
+    }
+  }, [confirmKickPlayerId, isHost, room.members, playerId]);
+
+  const handleLeaveClick = () => {
+    if (isHost && otherConnectedHumans.length >= 2) {
+      setShowHostTransferModal(true);
+      return;
+    }
+    onLeave();
+  };
 
   const copyText = async (value: string, kind: 'code' | 'link') => {
     try {
@@ -148,6 +186,7 @@ export function LobbyScreen({
 
   const inviteLink = `${window.location.origin}${window.location.pathname}?room=${room.roomCode}`;
   const isPublicLobby = room.visibility === 'public';
+  const isListedLobby = isPublicLobby ? true : room.listed;
   const displayLobbyName = room.lobbyName?.trim() || `Stanza ${room.roomCode}`;
 
   return (
@@ -160,7 +199,7 @@ export function LobbyScreen({
       <header className="shrink-0 flex items-center justify-between gap-2">
         <button
           type="button"
-          onClick={onLeave}
+          onClick={handleLeaveClick}
           aria-label="Esci dalla stanza"
           className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-xs font-semibold text-amber-100 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
         >
@@ -200,10 +239,18 @@ export function LobbyScreen({
             >
               {isPublicLobby ? (
                 <Globe aria-hidden="true" className="w-2.5 h-2.5 shrink-0" />
-              ) : (
+              ) : isListedLobby ? (
                 <Lock aria-hidden="true" className="w-2.5 h-2.5 shrink-0" />
+              ) : (
+                <EyeOff aria-hidden="true" className="w-2.5 h-2.5 shrink-0" />
               )}
-              <span>{isPublicLobby ? 'Pubblica' : 'Privata'}</span>
+              <span>
+                {isPublicLobby
+                  ? 'Pubblica'
+                  : isListedLobby
+                    ? 'Privata'
+                    : 'Privata · Nascosta'}
+              </span>
             </span>
             <span aria-hidden="true" className="text-amber-200/35 text-xs">
               ·
@@ -275,7 +322,9 @@ export function LobbyScreen({
                 {isHost
                   ? isPublicLobby
                     ? 'Lobby pubblica visibile in lista: chiunque può entrare o usare codice e link invito.'
-                    : 'Lobby privata: condividi il codice o il link invito, aggiungi bot e avvia la partita.'
+                    : isListedLobby
+                      ? 'Lobby privata: visibile in Unisciti con codice; condividi codice o link invito.'
+                      : 'Lobby privata nascosta: non appare in Unisciti, accessibile solo con codice o link invito.'
                   : 'Attendi che l’host configuri le regole e avvii la partita.'}
               </p>
             </div>
@@ -353,93 +402,137 @@ export function LobbyScreen({
               <ul className="grid grid-cols-2 gap-1.5 sm:gap-2 list-none p-0 m-0">
                 {room.members.map((member) => {
                   const isMe = member.id === playerId;
+                  const canKickHuman = isHost && !member.isBot && !isMe;
+                  const isConfirmingKick =
+                    canKickHuman && member.connected && confirmKickPlayerId === member.id;
                   return (
                     <li
                       key={member.id}
-                      className={`flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl border min-w-0 ${
+                      className={`flex flex-col gap-1.5 px-2.5 py-2 rounded-xl border min-w-0 ${
                         isMe
                           ? 'bg-amber-400/12 border-amber-300/40'
-                          : !member.connected
-                            ? 'bg-black/35 border-rose-400/30 opacity-75'
-                            : 'bg-black/25 border-amber-100/12'
+                          : isConfirmingKick
+                            ? 'bg-rose-950/35 border-rose-400/45'
+                            : !member.connected
+                              ? 'bg-black/35 border-rose-400/30 opacity-75'
+                              : 'bg-black/25 border-amber-100/12'
                       }`}
                     >
-                      <div className="min-w-0 flex flex-col gap-0.5">
-                        <div className="flex items-center gap-1 min-w-0">
-                          {member.isHost && (
-                            <Crown aria-hidden="true" className="w-3 h-3 text-amber-300 shrink-0" />
-                          )}
-                          {member.isBot && (
-                            <>
-                              <Bot aria-hidden="true" className="w-3 h-3 text-emerald-300 shrink-0" />
-                              <span className="sr-only">Bot</span>
-                            </>
-                          )}
-                          <span className="text-xs font-bold text-amber-50 truncate">
-                            {member.name}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wide leading-none flex-wrap">
-                          {member.isHost && <span className="text-amber-300">Host</span>}
-                          {isMe && <span className="text-emerald-300">Tu</span>}
-                          {member.isBot && (() => {
-                            const diff: BotDifficulty =
-                              member.botDifficulty ?? settings.botDifficulty;
-                            const badge = DIFFICULTY_BADGE[diff];
-                            return isHost ? (
-                              <button
-                                type="button"
-                                onClick={() => onSetBotDifficulty(member.id, nextDifficulty(diff))}
-                                aria-label={`Difficoltà ${member.name}: ${badge.label}. Premi per cambiare`}
-                                title="Clicca per cambiare difficoltà del bot"
-                                className={`px-1.5 py-0.5 rounded-md border text-[9px] font-extrabold tracking-wide transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${badge.badgeClass}`}
-                              >
-                                {badge.label}
-                              </button>
-                            ) : (
-                              <span
-                                className={`px-1.5 py-0.5 rounded-md border text-[9px] font-extrabold tracking-wide ${badge.badgeClass}`}
-                              >
-                                {badge.label}
+                      <div className="flex items-center justify-between gap-1.5 min-w-0">
+                        <div className="min-w-0 flex flex-col gap-0.5">
+                          <div className="flex items-center gap-1 min-w-0">
+                            {member.isHost && (
+                              <Crown aria-hidden="true" className="w-3 h-3 text-amber-300 shrink-0" />
+                            )}
+                            {member.isBot && (
+                              <>
+                                <Bot aria-hidden="true" className="w-3 h-3 text-emerald-300 shrink-0" />
+                                <span className="sr-only">Bot</span>
+                              </>
+                            )}
+                            <span className="text-xs font-bold text-amber-50 truncate">
+                              {member.name}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wide leading-none flex-wrap">
+                            {member.isHost && <span className="text-amber-300">Host</span>}
+                            {isMe && <span className="text-emerald-300">Tu</span>}
+                            {member.isBot && (() => {
+                              const diff: BotDifficulty =
+                                member.botDifficulty ?? settings.botDifficulty;
+                              const badge = DIFFICULTY_BADGE[diff];
+                              return isHost ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onSetBotDifficulty(member.id, nextDifficulty(diff))}
+                                  aria-label={`Difficoltà ${member.name}: ${badge.label}. Premi per cambiare`}
+                                  title="Clicca per cambiare difficoltà del bot"
+                                  className={`px-1.5 py-0.5 rounded-md border text-[9px] font-extrabold tracking-wide transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${badge.badgeClass}`}
+                                >
+                                  {badge.label}
+                                </button>
+                              ) : (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-md border text-[9px] font-extrabold tracking-wide ${badge.badgeClass}`}
+                                >
+                                  {badge.label}
+                                </span>
+                              );
+                            })()}
+                            {!member.isBot && !member.connected && (
+                              <span className="inline-flex items-center gap-0.5 text-rose-300">
+                                <WifiOff aria-hidden="true" className="w-2.5 h-2.5" />
+                                Disconnesso
                               </span>
-                            );
-                          })()}
-                          {!member.isBot && !member.connected && (
-                            <span className="inline-flex items-center gap-0.5 text-rose-300">
-                              <WifiOff aria-hidden="true" className="w-2.5 h-2.5" />
-                              Disconnesso
-                            </span>
-                          )}
-                          {!member.isBot && member.connected && !member.isHost && !isMe && (
-                            <span className="inline-flex items-center gap-0.5 text-emerald-300/90">
-                              <Wifi aria-hidden="true" className="w-2.5 h-2.5" />
-                              Pronto
-                            </span>
-                          )}
+                            )}
+                            {!member.isBot && member.connected && !member.isHost && !isMe && (
+                              <span className="inline-flex items-center gap-0.5 text-emerald-300/90">
+                                <Wifi aria-hidden="true" className="w-2.5 h-2.5" />
+                                Pronto
+                              </span>
+                            )}
+                          </div>
                         </div>
+
+                        {isHost && member.isBot && (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveBot(member.id)}
+                            className="p-1 rounded-lg text-rose-300/85 hover:text-rose-200 hover:bg-rose-500/15 transition shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                            title={`Rimuovi ${member.name}`}
+                            aria-label={`Rimuovi ${member.name}`}
+                          >
+                            <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canKickHuman && !isConfirmingKick && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (member.connected) {
+                                setConfirmKickPlayerId(member.id);
+                              } else {
+                                onKickPlayer(member.id);
+                              }
+                            }}
+                            className="p-1 rounded-lg text-rose-300/80 hover:text-rose-200 hover:bg-rose-500/15 transition shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                            title={`Espelli ${member.name} dalla lobby`}
+                            aria-label={`Espelli ${member.name} dalla lobby`}
+                          >
+                            <X aria-hidden="true" className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
 
-                      {isHost && member.isBot && (
-                        <button
-                          type="button"
-                          onClick={() => onRemoveBot(member.id)}
-                          className="p-1 rounded-lg text-rose-300/85 hover:text-rose-200 hover:bg-rose-500/15 transition shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-                          title={`Rimuovi ${member.name}`}
-                          aria-label={`Rimuovi ${member.name}`}
+                      {isConfirmingKick && (
+                        <div
+                          role="group"
+                          aria-label={`Conferma espulsione di ${member.name}`}
+                          className="flex items-center justify-between gap-1.5 pt-1 border-t border-rose-400/25"
                         >
-                          <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                      {isHost && !member.isBot && !member.connected && !isMe && (
-                        <button
-                          type="button"
-                          onClick={() => onRemoveDisconnected(member.id)}
-                          className="p-1 rounded-lg text-rose-300/85 hover:text-rose-200 hover:bg-rose-500/15 transition shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-                          title={`Rimuovi ${member.name}`}
-                          aria-label={`Rimuovi ${member.name}`}
-                        >
-                          <X aria-hidden="true" className="w-3.5 h-3.5" />
-                        </button>
+                          <span className="text-[10px] font-bold text-rose-200">Espelli?</span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmKickPlayerId(null);
+                                onKickPlayer(member.id);
+                              }}
+                              aria-label={`Conferma espulsione di ${member.name}`}
+                              className="px-2 py-0.5 rounded-md bg-rose-500/85 hover:bg-rose-500 text-white text-[10px] font-extrabold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                            >
+                              Sì
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmKickPlayerId(null)}
+                              aria-label={`Annulla espulsione di ${member.name}`}
+                              className="px-2 py-0.5 rounded-md bg-black/40 hover:bg-white/10 border border-amber-200/20 text-amber-100 text-[10px] font-bold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                            >
+                              No
+                            </button>
+                          </div>
+                        </div>
                       )}
                     </li>
                   );
@@ -465,6 +558,70 @@ export function LobbyScreen({
                   </span>
                 )}
               </div>
+
+              {/* Discreet Host-Only Visibility Control (Pubblica <-> Privata + Mostra in Unisciti) */}
+              {isHost && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-black/25 border border-amber-200/14">
+                  <div className="flex items-center gap-2">
+                    <span
+                      id="lobby-visibility-label"
+                      className="text-[11px] font-semibold text-amber-100/85"
+                    >
+                      Visibilità
+                    </span>
+                    <div
+                      role="group"
+                      aria-labelledby="lobby-visibility-label"
+                      className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-black/35 border border-amber-100/12"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={isPublicLobby}
+                        onClick={() => onUpdateLobbyVisibility('public', true)}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                          isPublicLobby
+                            ? 'bg-emerald-700/90 text-amber-50 border border-amber-300/35'
+                            : 'text-amber-100/80 hover:text-amber-50'
+                        }`}
+                      >
+                        <Globe aria-hidden="true" className="w-2.5 h-2.5 shrink-0" />
+                        Pubblica
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={!isPublicLobby}
+                        onClick={() =>
+                          onUpdateLobbyVisibility('private', isPublicLobby ? true : isListedLobby)
+                        }
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                          !isPublicLobby
+                            ? 'bg-amber-400 text-amber-950 shadow'
+                            : 'text-amber-100/80 hover:text-amber-50'
+                        }`}
+                      >
+                        <Lock aria-hidden="true" className="w-2.5 h-2.5 shrink-0" />
+                        Privata
+                      </button>
+                    </div>
+                  </div>
+
+                  {!isPublicLobby && (
+                    <label
+                      htmlFor="lobby-listed-toggle"
+                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-100/85 cursor-pointer select-none"
+                    >
+                      <input
+                        id="lobby-listed-toggle"
+                        type="checkbox"
+                        checked={isListedLobby}
+                        onChange={(e) => onUpdateLobbyVisibility('private', e.target.checked)}
+                        className="w-3.5 h-3.5 rounded accent-amber-400 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                      />
+                      <span>Mostra in Unisciti</span>
+                    </label>
+                  )}
+                </div>
+              )}
 
               {/* Lives + Bot Difficulty */}
               <div className="grid grid-cols-2 gap-2.5">
@@ -691,6 +848,20 @@ export function LobbyScreen({
           </div>
         </motion.div>
       </main>
+
+      <AnimatePresence>
+        {showHostTransferModal && (
+          <HostTransferModal
+            candidates={otherConnectedHumans}
+            context="lobby"
+            onSelectHost={(nextHostId) => {
+              setShowHostTransferModal(false);
+              onLeave(nextHostId);
+            }}
+            onCancel={() => setShowHostTransferModal(false)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

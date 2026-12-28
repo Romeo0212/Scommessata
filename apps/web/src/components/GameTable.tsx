@@ -21,6 +21,7 @@ import {
   type Card,
   type CardId,
   type EndConditionMode,
+  type NextHostChoice,
   type PlayerView,
   type PlayerViewEntry,
   type RoomMember,
@@ -28,6 +29,7 @@ import {
   type TrickPauseMode,
 } from '@scommessata/engine';
 import { CountdownRing, type TimerWindow } from './CountdownRing';
+import { HostTransferModal } from './HostTransferModal';
 import { PlayingCard } from './PlayingCard';
 import { ChatToggleButton, type RoomChatButtonControl } from './RoomChat';
 
@@ -59,7 +61,7 @@ interface GameTableProps {
   onChooseBlindAce: (aceChoice: AceChoice) => void;
   onAdvanceAfterTrick: () => void;
   onOpenRules: () => void;
-  onExit: () => void;
+  onExit: (nextHostId?: NextHostChoice) => void;
 }
 
 const END_MODE_LABELS: Record<EndConditionMode, string> = {
@@ -502,6 +504,7 @@ export function GameTable({
 }: GameTableProps) {
   const [selectedAceCardId, setSelectedAceCardId] = useState<CardId | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const [showHostTransferModal, setShowHostTransferModal] = useState(false);
   const aceCardButtonRef = useRef<HTMLButtonElement | null>(null);
   const aceHighButtonRef = useRef<HTMLButtonElement | null>(null);
   const lastPhaseKeyRef = useRef('');
@@ -578,6 +581,27 @@ export function GameTable({
   }, [selectedAceCardId, isHumanPlaying]);
 
   const canAdvanceTrickManually = !online || (online.trickPauseMode === 'host' && online.isHost);
+
+  const otherConnectedHumans = useMemo(() => {
+    if (!online) return [];
+    return Object.values(online.membersById)
+      .filter((m) => !m.isBot && m.connected && m.id !== humanId)
+      .map((m) => ({ id: m.id, name: m.name }));
+  }, [online, humanId]);
+
+  useEffect(() => {
+    if (showHostTransferModal && (!online?.isHost || otherConnectedHumans.length < 2)) {
+      setShowHostTransferModal(false);
+    }
+  }, [showHostTransferModal, online?.isHost, otherConnectedHumans.length]);
+
+  const handleExitClick = () => {
+    if (online?.isHost && otherConnectedHumans.length >= 2) {
+      setShowHostTransferModal(true);
+      return;
+    }
+    onExit();
+  };
 
   // Concise, non-noisy polite screen reader announcements for key table events
   useEffect(() => {
@@ -689,7 +713,14 @@ export function GameTable({
 
   // Spacebar advances manual TRICK_RESULT pause (or Host confirmation in online mode)
   useEffect(() => {
-    if (view.phase !== 'TRICK_RESULT' || isModalOpen || !canAdvanceTrickManually) return undefined;
+    if (
+      view.phase !== 'TRICK_RESULT' ||
+      isModalOpen ||
+      showHostTransferModal ||
+      !canAdvanceTrickManually
+    ) {
+      return undefined;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
@@ -700,7 +731,7 @@ export function GameTable({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [view.phase, isModalOpen, canAdvanceTrickManually, onAdvanceAfterTrick]);
+  }, [view.phase, isModalOpen, showHostTransferModal, canAdvanceTrickManually, onAdvanceAfterTrick]);
 
   const handleHandCardClick = (card: Card) => {
     if (!isHumanPlaying) return;
@@ -775,7 +806,7 @@ export function GameTable({
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             type="button"
-            onClick={onExit}
+            onClick={handleExitClick}
             aria-label="Torna al menu"
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-black/30 hover:bg-white/10 border border-amber-200/18 text-[11px] sm:text-xs font-semibold text-amber-100 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
@@ -1519,6 +1550,20 @@ export function GameTable({
           )}
         </div>
       </footer>
+
+      <AnimatePresence>
+        {showHostTransferModal && (
+          <HostTransferModal
+            candidates={otherConnectedHumans}
+            context="game"
+            onSelectHost={(nextHostId) => {
+              setShowHostTransferModal(false);
+              onExit(nextHostId);
+            }}
+            onCancel={() => setShowHostTransferModal(false)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

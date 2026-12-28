@@ -3,6 +3,7 @@ import { AnimatePresence, MotionConfig } from 'framer-motion';
 import {
   isValidRoomCode,
   normalizeRoomCode,
+  type JoinMode,
   type LobbyVisibility,
   type RoomMember,
 } from '@scommessata/engine';
@@ -44,11 +45,13 @@ export function App() {
   const chatButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const initialUrlRoom = useMemo(() => getInitialRoomFromUrl(), []);
-  const initialSetupTab: SetupTab = initialUrlRoom ? 'join' : 'offline';
 
   // Offline mode pauses manually on TRICK_RESULT (click or Spacebar).
   const offline = useOfflineGame({ trickResultAutoAdvanceMs: null });
   const online = useOnlineGame();
+
+  const initialSetupTab: SetupTab =
+    initialUrlRoom || online.errorCode === 'PLAYER_KICKED' ? 'join' : 'offline';
 
   // Seamless F5 reload reconnect into the active online room (if any)
   const autoReconnectDoneRef = useRef(false);
@@ -57,7 +60,7 @@ export function App() {
     autoReconnectDoneRef.current = true;
     const activeSession = loadActiveOnlineSession();
     if (activeSession && isValidRoomCode(activeSession.roomCode)) {
-      online.joinRoom(activeSession.roomCode, activeSession.nickname);
+      online.joinRoom(activeSession.roomCode, activeSession.nickname, 'code');
     }
   }, [online.joinRoom]);
 
@@ -71,24 +74,30 @@ export function App() {
     nickname,
     lobbyName,
     visibility,
+    listed,
   }: {
     nickname: string;
     lobbyName: string;
     visibility: LobbyVisibility;
+    listed: boolean;
   }) => {
     const safeName = nickname.trim() || 'Ospite';
     const nextPrefs = { ...preferences, nickname: safeName };
     setPreferences(nextPrefs);
     savePreferences(nextPrefs);
-    online.createRoom({ nickname: safeName, lobbyName, visibility });
+    online.createRoom({ nickname: safeName, lobbyName, visibility, listed });
   };
 
-  const handleJoinLobby = (roomCode: string, nickname: string) => {
+  const handleJoinLobby = (
+    roomCode: string,
+    nickname: string,
+    joinMode: JoinMode = 'code',
+  ) => {
     const safeName = nickname.trim() || 'Ospite';
     const nextPrefs = { ...preferences, nickname: safeName };
     setPreferences(nextPrefs);
     savePreferences(nextPrefs);
-    online.joinRoom(roomCode, safeName);
+    online.joinRoom(roomCode, safeName, joinMode);
   };
 
   const isOnlineLobby = online.room?.status === 'LOBBY';
@@ -188,10 +197,11 @@ export function App() {
           chat={chatControl}
           onDismissNotice={online.dismissNotice}
           onUpdateSettings={online.updateSettings}
+          onUpdateLobbyVisibility={online.updateLobbyVisibility}
           onAddBot={online.addBot}
           onRemoveBot={online.removeBot}
           onSetBotDifficulty={online.setBotDifficulty}
-          onRemoveDisconnected={online.removeDisconnected}
+          onKickPlayer={online.kickPlayer}
           onStartGame={online.startGame}
           onOpenRules={() => setShowRules(true)}
           onLeave={online.exitToMenu}
@@ -297,7 +307,7 @@ export function App() {
           view={online.view}
           humanId={online.playerId}
           onRematch={online.rematch}
-          onMenu={online.exitToMenu}
+          onMenu={() => online.exitToMenu()}
           onOpenStats={() => setShowStats(true)}
           onlineRematch={{
             isHost: online.isHost,

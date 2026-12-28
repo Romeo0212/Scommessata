@@ -6,6 +6,9 @@ import {
   LOBBY_NAME_TAKEN_MESSAGE,
   LOBBY_WAITING_TTL_MS,
   LobbyDirectoryController,
+  SqlLobbyDirectoryStorage,
+  type SqlScalarValue,
+  type SqlStorageLike,
 } from '../src/lobbyDirectoryController.js';
 import {
   ABANDONED_ROOM_TIMEOUT_MS,
@@ -448,5 +451,207 @@ describe('RoomController + LobbyDirectory lifecycle integration', () => {
     expect(ctrl.isInitialized()).toBe(false);
     dir.unregisterLobby('GHT55');
     expect(dir.listLobbies().lobbies).toHaveLength(0);
+  });
+
+  it('keeps hidden private lobbies (listed=false) out of listLobbies while reserving their name and supporting live visibility toggles', () => {
+    const clock = createClock(4_000_000);
+    let seq = 1;
+    const dir = new LobbyDirectoryController(new InMemoryLobbyDirectoryStorage(), {
+      now: clock.now,
+      generateId: () => `lob_vis_${seq++}`,
+    });
+
+    // Public lobby ignores listed=false and stays listed=true with roomCode exposed
+    const pub = dir.registerLobby({
+      roomCode: 'PUB44',
+      name: 'Sala Pubblica',
+      visibility: 'public',
+      listed: false,
+      humanCount: 1,
+      botCount: 0,
+      maxPlayers: MAX_PLAYERS,
+      hostName: 'Alice',
+    });
+    expect(pub.ok).toBe(true);
+    if (pub.ok) {
+      expect(pub.entry.listed).toBe(true);
+      expect(pub.entry.roomCode).toBe('PUB44');
+    }
+
+    // Hidden private lobby (listed=false) is registered internally but omitted from listLobbies()
+    const hidden = dir.registerLobby({
+      roomCode: 'H7D88',
+      name: 'Tavolo Segreto',
+      visibility: 'private',
+      listed: false,
+      humanCount: 1,
+      botCount: 0,
+      maxPlayers: MAX_PLAYERS,
+      hostName: 'Bob',
+    });
+    expect(hidden.ok).toBe(true);
+    if (hidden.ok) {
+      expect(hidden.entry.listed).toBe(false);
+      expect(hidden.entry.roomCode).toBeUndefined();
+    }
+
+    expect(dir.listLobbies().lobbies.map((l) => l.name)).toEqual(['Sala Pubblica']);
+
+    // Hidden lobby's name is still reserved against conflicts
+    const dup = dir.registerLobby({
+      roomCode: 'KTH99',
+      name: '  tavolo   segreto ',
+      visibility: 'public',
+      humanCount: 1,
+      botCount: 0,
+      maxPlayers: MAX_PLAYERS,
+      hostName: 'Carla',
+    });
+    expect(dup.ok).toBe(false);
+    if (!dup.ok) expect(dup.code).toBe('LOBBY_NAME_TAKEN');
+
+    // Host toggles hidden private lobby to listed private -> appears in listLobbies WITHOUT roomCode
+    const listedPrivate = dir.upsertLobby({
+      roomCode: 'H7D88',
+      name: 'Tavolo Segreto',
+      visibility: 'private',
+      listed: true,
+      status: 'waiting',
+      humanCount: 1,
+      botCount: 0,
+      maxPlayers: MAX_PLAYERS,
+      hostName: 'Bob',
+    });
+    expect(listedPrivate.ok).toBe(true);
+    let visible = dir.listLobbies().lobbies;
+    expect(visible).toHaveLength(2);
+    const secretAsListed = visible.find((l) => l.name === 'Tavolo Segreto')!;
+    expect(secretAsListed.visibility).toBe('private');
+    expect(secretAsListed.listed).toBe(true);
+    expect(secretAsListed.roomCode).toBeUndefined();
+
+    // Host toggles to public -> roomCode is now exposed in listLobbies
+    dir.upsertLobby({
+      roomCode: 'H7D88',
+      name: 'Tavolo Segreto',
+      visibility: 'public',
+      listed: true,
+      status: 'waiting',
+      humanCount: 1,
+      botCount: 0,
+      maxPlayers: MAX_PLAYERS,
+      hostName: 'Bob',
+    });
+    visible = dir.listLobbies().lobbies;
+    const secretAsPublic = visible.find((l) => l.name === 'Tavolo Segreto')!;
+    expect(secretAsPublic.visibility).toBe('public');
+    expect(secretAsPublic.listed).toBe(true);
+    expect(secretAsPublic.roomCode).toBe('H7D88');
+
+    // Host hides it again -> immediately disappears from listLobbies while keeping name reserved
+    dir.upsertLobby({
+      roomCode: 'H7D88',
+      name: 'Tavolo Segreto',
+      visibility: 'private',
+      listed: false,
+      status: 'waiting',
+      humanCount: 1,
+      botCount: 0,
+      maxPlayers: MAX_PLAYERS,
+      hostName: 'Bob',
+    });
+    expect(dir.listLobbies().lobbies.map((l) => l.name)).toEqual(['Sala Pubblica']);
+  });
+
+  it('auto-heals stale directory entries on ROOM_NOT_FOUND and preserves roomCode across hibernation alarm cleanup', () => {
+    const clock = createClock(5_000_000);
+    const dir = new LobbyDirectoryController(new InMemoryLobbyDirectoryStorage(), {
+      now: clock.now,
+    });
+
+    // Scenario A: Hibernated room wakes up via alarm (roomCode restored from persisted state, empty ctor arg)
+    let ctrl = new RoomController('RRGQX', null, { now: clock.now, rng: () => 0.1 });
+    const hostId = ctrl.handleJoin({
+      sessionToken: 'tok_rrgqx',
+      nickname: 'Romeo',
+      intent: 'create',
+      lobbyName: 'Tavolo di Romeo',
+      visibility: 'public',
+    }).joinedPlayerId!;
+    dir.registerLobby({ ...ctrl.getDirectoryMetadata()!, status: 'waiting' });
+
+    ctrl.handleDisconnect(hostId);
+    const alarmAt = ctrl.getNextAlarmMs()!;
+
+    // Simulate cold hibernation wake-up (partyserver has no this.name on alarm!)
+    const persisted = structuredClone(ctrl.getState());
+    ctrl = new RoomController('', persisted, { now: clock.now, rng: () => 0.1 });
+    expect(ctrl.getState().roomCode).toBe('RRGQX');
+
+    clock.set(alarmAt);
+    const codeBeforeAlarm = ctrl.getState().roomCode;
+    const alarmRes = ctrl.handleAlarm();
+    expect(alarmRes.shouldClearStorage).toBe(true);
+    expect(codeBeforeAlarm).toBe('RRGQX');
+    // Unregistering with the preserved roomCode removes RRGQX from LobbyDirectory cleanly
+    expect(dir.unregisterLobby(codeBeforeAlarm)).toEqual({ removed: true });
+    expect(dir.listLobbies().lobbies).toHaveLength(0);
+
+    // Scenario B: Stale ghost entry exists in directory while RoomController storage is empty
+    dir.registerLobby({
+      roomCode: 'STALE',
+      name: 'Ghost Room',
+      visibility: 'public',
+      status: 'waiting',
+      humanCount: 1,
+      botCount: 0,
+      maxPlayers: MAX_PLAYERS,
+      hostName: 'Ghost',
+    });
+    expect(dir.listLobbies().lobbies).toHaveLength(1);
+
+    const emptyRoom = new RoomController('STALE', null, { now: clock.now });
+    const joinAttempt = emptyRoom.handleJoin({
+      sessionToken: 'tok_joiner',
+      nickname: 'Alice',
+      intent: 'join',
+    });
+    expect(joinAttempt.error?.code).toBe('ROOM_NOT_FOUND');
+
+    // Auto-heal removes stale directory entry immediately upon ROOM_NOT_FOUND
+    if (joinAttempt.error?.code === 'ROOM_NOT_FOUND') {
+      dir.unregisterLobby(emptyRoom.getState().roomCode);
+    }
+    expect(dir.listLobbies().lobbies).toHaveLength(0);
+  });
+
+  it('migrates legacy SqlLobbyDirectoryStorage tables by adding the listed column when missing', () => {
+    const executedQueries: string[] = [];
+    const fakeSql: SqlStorageLike = {
+      exec<T extends Record<string, SqlScalarValue>>(query: string) {
+        executedQueries.push(query.trim());
+        if (query.trim().startsWith('PRAGMA table_info(lobbies)')) {
+          return {
+            toArray: () =>
+              [
+                { name: 'room_code' },
+                { name: 'id' },
+                { name: 'name' },
+                { name: 'name_key' },
+                { name: 'visibility' },
+                { name: 'status' },
+              ] as unknown as T[],
+          };
+        }
+        return { toArray: () => [] };
+      },
+    };
+
+    new SqlLobbyDirectoryStorage(fakeSql);
+    expect(
+      executedQueries.some((q) =>
+        q.includes('ALTER TABLE lobbies ADD COLUMN listed INTEGER NOT NULL DEFAULT 1'),
+      ),
+    ).toBe(true);
   });
 });
