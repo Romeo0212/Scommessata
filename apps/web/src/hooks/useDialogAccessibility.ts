@@ -25,6 +25,11 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
 export interface UseDialogAccessibilityOptions {
   /** Optional handler invoked when the user presses Escape on a dismissible modal. */
   onClose?: () => void;
+  /**
+   * When true, pauses focus trapping and focus stealing (for example while a companion
+   * non-modal overlay such as the room chat is open above the dialog).
+   */
+  paused?: boolean;
 }
 
 /**
@@ -38,9 +43,11 @@ export function useDialogAccessibility(
   containerRef: RefObject<HTMLElement | null>,
   options: UseDialogAccessibilityOptions = {},
 ): void {
-  const { onClose } = options;
+  const { onClose, paused = false } = options;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -52,9 +59,9 @@ export function useDialogAccessibility(
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
-    // Move focus inside the dialog if it isn't already there
+    // Move focus inside the dialog if it isn't already there (unless paused by an overlay)
     const focusInitial = () => {
-      if (!container.isConnected) return;
+      if (pausedRef.current || !container.isConnected) return;
       if (container.contains(document.activeElement) && document.activeElement !== container) {
         return;
       }
@@ -70,6 +77,7 @@ export function useDialogAccessibility(
     focusInitial();
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (pausedRef.current) return;
       // Only the topmost stacked modal should intercept keyboard events
       if (activeDialogStack[activeDialogStack.length - 1] !== dialogId) return;
 
@@ -121,7 +129,7 @@ export function useDialogAccessibility(
         activeDialogStack.splice(idx, 1);
       }
 
-      if (previouslyFocused && previouslyFocused.isConnected) {
+      if (!pausedRef.current && previouslyFocused && previouslyFocused.isConnected) {
         previouslyFocused.focus({ preventScroll: true });
       }
     };

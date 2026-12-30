@@ -233,7 +233,7 @@ export function ChatToggleButton({
       aria-controls="online-room-chat-panel"
       className={`relative flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] sm:text-xs font-semibold transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
         isOpen
-          ? 'z-40 bg-amber-400/20 hover:bg-amber-400/30 border-amber-300/60 text-amber-50'
+          ? 'z-[45] bg-amber-400/20 hover:bg-amber-400/30 border-amber-300/60 text-amber-50'
           : 'bg-black/30 hover:bg-white/10 border-amber-200/18 text-amber-100'
       }`}
     >
@@ -508,7 +508,7 @@ export function RoomChatOverlay({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.96 }}
               transition={{ duration: 0.18, ease: 'easeOut' }}
-              className="sm:hidden pointer-events-none fixed top-11 right-2 z-30 max-w-[min(264px,calc(100vw-1rem))] rounded-2xl bg-[#0c1f18]/92 border border-amber-300/35 px-3 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.55)] backdrop-blur-md"
+              className="sm:hidden pointer-events-none fixed top-11 right-2 z-[42] max-w-[min(264px,calc(100vw-1rem))] rounded-2xl bg-[#0c1f18]/92 border border-amber-300/35 px-3 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.55)] backdrop-blur-md"
             >
               <div className="flex items-center gap-1.5 text-[11px] leading-snug text-amber-50 min-w-0">
                 <MessageCircle className="w-3 h-3 text-amber-300 shrink-0" />
@@ -531,7 +531,7 @@ export function RoomChatOverlay({
       {!isMobile && (
         <div
           aria-hidden="true"
-          className="hidden sm:flex pointer-events-none fixed top-14 right-5 z-30 flex-col items-end gap-2 w-[304px] md:w-[324px] max-w-[calc(100vw-2.5rem)]"
+          className="hidden sm:flex pointer-events-none fixed top-14 right-5 z-[42] flex-col items-end gap-2 w-[304px] md:w-[324px] max-w-[calc(100vw-2.5rem)]"
         >
           <AnimatePresence initial={false} mode="popLayout">
             {!isOpen &&
@@ -581,7 +581,7 @@ export function RoomChatOverlay({
       <div
         aria-hidden="true"
         onClick={isOpen ? onClose : undefined}
-        className={`fixed inset-0 z-30 bg-black/25 sm:bg-transparent transition-opacity duration-150 ${
+        className={`fixed inset-0 z-[44] bg-black/25 sm:bg-transparent transition-opacity duration-150 ${
           isOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       />
@@ -607,7 +607,7 @@ export function RoomChatOverlay({
                   }
                 : undefined
             }
-            className="parlor-panel fixed inset-x-2 bottom-2 sm:inset-x-auto sm:bottom-4 sm:right-5 z-40 sm:w-[344px] sm:max-w-[calc(100vw-2rem)] h-[62dvh] max-h-[400px] sm:h-[min(420px,calc(100dvh-5.5rem))] sm:max-h-none rounded-2xl flex flex-col overflow-hidden text-amber-50 outline-none select-text"
+            className="parlor-panel fixed inset-x-2 bottom-2 sm:inset-x-auto sm:bottom-4 sm:right-5 z-[45] sm:w-[344px] sm:max-w-[calc(100vw-2rem)] h-[62dvh] max-h-[400px] sm:h-[min(420px,calc(100dvh-5.5rem))] sm:max-h-none rounded-2xl flex flex-col overflow-hidden text-amber-50 outline-none select-text"
           >
             {/* Panel Header */}
             <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-2 border-b border-amber-200/14 bg-black/20">

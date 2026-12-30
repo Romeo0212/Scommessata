@@ -45,6 +45,7 @@ export function App() {
   const [showRules, setShowRules] = useState(false);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const chatButtonRef = useRef<HTMLButtonElement | null>(null);
+  const roundSummaryChatButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const initialUrlRoom = useMemo(() => getInitialRoomFromUrl(), []);
 
@@ -138,6 +139,10 @@ export function App() {
     setIsChatOpen(false);
   }, []);
 
+  const isOnlineRoundSummary = Boolean(
+    isOnlinePlaying && online.view?.phase === 'ROUND_SUMMARY' && online.view.lastRoundSummary,
+  );
+
   const chatControl = useMemo(
     () => ({
       isOpen: isChatOpen,
@@ -148,10 +153,20 @@ export function App() {
     [isChatOpen, roomChat.unreadCount, handleToggleChat],
   );
 
+  const roundSummaryChatControl = useMemo(
+    () => ({
+      isOpen: isChatOpen,
+      unreadCount: roomChat.unreadCount,
+      onToggle: handleToggleChat,
+      buttonRef: roundSummaryChatButtonRef,
+    }),
+    [isChatOpen, roomChat.unreadCount, handleToggleChat],
+  );
+
   const hasBlockingModal =
     showStats ||
     showRules ||
-    Boolean(isOnlinePlaying && online.view && (online.view.phase === 'ROUND_SUMMARY' || online.view.phase === 'GAME_OVER'));
+    Boolean(isOnlinePlaying && online.view && online.view.phase === 'GAME_OVER');
 
   const onlineMembersById = useMemo(() => {
     const map: Record<string, RoomMember> = {};
@@ -290,6 +305,7 @@ export function App() {
             summary={online.view.lastRoundSummary}
             humanId={online.playerId}
             onContinue={online.advanceAfterRound}
+            chat={roundSummaryChatControl}
             onlineReady={{
               hasClickedReady: online.room.readyHumanIds.includes(online.playerId),
               readyCount: online.room.readyHumanIds.length,
@@ -340,7 +356,7 @@ export function App() {
           previewMessages={roomChat.previewMessages}
           mutePreviews={roomChat.mutePreviews}
           hasBlockingModal={hasBlockingModal}
-          triggerRef={chatButtonRef}
+          triggerRef={isOnlineRoundSummary ? roundSummaryChatButtonRef : chatButtonRef}
           onClose={handleCloseChat}
           onSendMessage={online.sendChatMessage}
           onToggleMutePreviews={roomChat.toggleMutePreviews}

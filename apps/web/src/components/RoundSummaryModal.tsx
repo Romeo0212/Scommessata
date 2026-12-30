@@ -4,6 +4,7 @@ import { ArrowRight, Check, CheckCircle2, EyeOff, Skull } from 'lucide-react';
 import type { RoundSummary } from '@scommessata/engine';
 import { useDialogAccessibility } from '../hooks/useDialogAccessibility';
 import { CountdownRing, type TimerWindow } from './CountdownRing';
+import { ChatToggleButton, type RoomChatButtonControl } from './RoomChat';
 
 export interface OnlineRoundReadyMeta {
   hasClickedReady: boolean;
@@ -19,6 +20,7 @@ interface RoundSummaryModalProps {
   humanId: string;
   onContinue: () => void;
   onlineReady?: OnlineRoundReadyMeta;
+  chat?: RoomChatButtonControl;
 }
 
 export function RoundSummaryModal({
@@ -26,9 +28,10 @@ export function RoundSummaryModal({
   humanId,
   onContinue,
   onlineReady,
+  chat,
 }: RoundSummaryModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogAccessibility(dialogRef);
+  useDialogAccessibility(dialogRef, { paused: Boolean(chat?.isOpen) });
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-sm">
@@ -49,7 +52,7 @@ export function RoundSummaryModal({
             </p>
             <h2
               id="round-summary-modal-title"
-              className="font-display text-base sm:text-lg font-bold text-amber-50 flex items-center gap-2 mt-0.5"
+              className="font-display text-base sm:text-lg font-bold text-amber-50 flex flex-wrap items-center gap-2 mt-0.5"
             >
               Riepilogo fine manche
               {summary.isBlindRound && (
@@ -60,8 +63,18 @@ export function RoundSummaryModal({
               )}
             </h2>
           </div>
-          <div className="px-2.5 sm:px-3 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] sm:text-xs font-semibold text-amber-200 whitespace-nowrap shrink-0">
-            {summary.cardsInRound} {summary.cardsInRound === 1 ? 'carta' : 'carte'}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="px-2.5 sm:px-3 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] sm:text-xs font-semibold text-amber-200 whitespace-nowrap shrink-0">
+              {summary.cardsInRound} {summary.cardsInRound === 1 ? 'carta' : 'carte'}
+            </div>
+            {chat && (
+              <ChatToggleButton
+                isOpen={chat.isOpen}
+                unreadCount={chat.unreadCount}
+                onToggle={chat.onToggle}
+                buttonRef={chat.buttonRef}
+              />
+            )}
           </div>
         </div>
 
