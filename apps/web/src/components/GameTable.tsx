@@ -868,6 +868,7 @@ export function GameTable({
               unreadCount={online.chat.unreadCount}
               onToggle={online.chat.onToggle}
               buttonRef={online.chat.buttonRef}
+              elevatedWhenOpen={online.chat.elevatedWhenOpen}
             />
           )}
           <button

@@ -149,8 +149,9 @@ export function App() {
       unreadCount: roomChat.unreadCount,
       onToggle: handleToggleChat,
       buttonRef: chatButtonRef,
+      elevatedWhenOpen: !isOnlineRoundSummary,
     }),
-    [isChatOpen, roomChat.unreadCount, handleToggleChat],
+    [isChatOpen, roomChat.unreadCount, handleToggleChat, isOnlineRoundSummary],
   );
 
   const roundSummaryChatControl = useMemo(

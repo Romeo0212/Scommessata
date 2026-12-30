@@ -57,6 +57,7 @@ export interface RoomChatButtonControl {
   unreadCount: number;
   onToggle: () => void;
   buttonRef?: Ref<HTMLButtonElement>;
+  elevatedWhenOpen?: boolean;
 }
 
 export interface UseRoomChatStateResult {
@@ -212,6 +213,7 @@ export function ChatToggleButton({
   unreadCount,
   onToggle,
   buttonRef,
+  elevatedWhenOpen = true,
 }: RoomChatButtonControl) {
   const ariaLabel = isOpen
     ? 'Chiudi chat'
@@ -233,7 +235,7 @@ export function ChatToggleButton({
       aria-controls="online-room-chat-panel"
       className={`relative flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] sm:text-xs font-semibold transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
         isOpen
-          ? 'z-[45] bg-amber-400/20 hover:bg-amber-400/30 border-amber-300/60 text-amber-50'
+          ? `${elevatedWhenOpen ? 'z-[45] ' : ''}bg-amber-400/20 hover:bg-amber-400/30 border-amber-300/60 text-amber-50`
           : 'bg-black/30 hover:bg-white/10 border-amber-200/18 text-amber-100'
       }`}
     >
