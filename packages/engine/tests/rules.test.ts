@@ -349,12 +349,76 @@ describe('game rules & FSM', () => {
 
     const p1View = getPlayerView(state, 'p1');
     expect(p1View.isSpectator).toBe(false);
+    expect(p1View.isExternalSpectator).toBe(false);
     expect(p1View.players[0].visibleHand.every((c) => c !== null)).toBe(true);
     expect(p1View.players[1].visibleHand.every((c) => c === null)).toBe(true);
 
     const spectatorView = getPlayerView(state, 'p3');
     expect(spectatorView.isSpectator).toBe(true);
+    expect(spectatorView.isExternalSpectator).toBe(false);
     expect(spectatorView.players[0].visibleHand.map((c) => c?.id)).toEqual(['5_DENARI', '2_BASTONI']);
     expect(spectatorView.players[1].visibleHand.map((c) => c?.id)).toEqual(['8_COPPE', '3_SPADE']);
+  });
+
+  it('hides all players cards from external spectators (including blind bidding) to prevent ghosting', () => {
+    const base = createInitialState(makePlayers(3), { initialLives: 5, endMode: 'last_standing' });
+
+    // 1. Normal round PLAYING_TRICK: external spectator sees NO player cards
+    const normalState: GameState = {
+      ...base,
+      phase: 'PLAYING_TRICK',
+      cardsInRound: 2,
+      isBlindRound: false,
+      turnPlayerId: 'p1',
+      players: [
+        { ...base.players[0], hand: [card('5_DENARI'), card('2_BASTONI')] },
+        { ...base.players[1], hand: [card('8_COPPE'), card('3_SPADE')] },
+        { ...base.players[2], hand: [card('9_DENARI'), card('4_COPPE')] },
+      ],
+    };
+
+    const extNormal = getPlayerView(normalState, 'ext_spectator');
+    expect(extNormal.isSpectator).toBe(true);
+    expect(extNormal.isExternalSpectator).toBe(true);
+    expect(extNormal.validBids).toEqual([]);
+    expect(extNormal.forbiddenBid).toBeNull();
+    for (const p of extNormal.players) {
+      expect(p.cardCount).toBe(2);
+      expect(p.visibleHand).toEqual([null, null]);
+    }
+
+    // 2. Blind round BIDDING: active players see opponents' cards, but external spectator sees NONE
+    const blindBidding: GameState = {
+      ...base,
+      phase: 'BIDDING',
+      cardsInRound: 1,
+      isBlindRound: true,
+      turnPlayerId: 'p1',
+      players: [
+        { ...base.players[0], hand: [card('1_DENARI')] },
+        { ...base.players[1], hand: [card('10_COPPE')] },
+        { ...base.players[2], hand: [card('7_SPADE')] },
+      ],
+    };
+
+    const extBlindBid = getPlayerView(blindBidding, 'ext_spectator');
+    expect(extBlindBid.isSpectator).toBe(true);
+    expect(extBlindBid.isExternalSpectator).toBe(true);
+    for (const p of extBlindBid.players) {
+      expect(p.visibleHand).toEqual([null]);
+    }
+
+    // 3. Blind round BLIND_REVEAL: bidding is finished and all cards are publicly flipped -> visible
+    const blindReveal: GameState = {
+      ...blindBidding,
+      phase: 'BLIND_REVEAL',
+      turnPlayerId: null,
+    };
+    const extBlindReveal = getPlayerView(blindReveal, 'ext_spectator');
+    expect(extBlindReveal.players.map((p) => p.visibleHand[0]?.id)).toEqual([
+      '1_DENARI',
+      '10_COPPE',
+      '7_SPADE',
+    ]);
   });
 });

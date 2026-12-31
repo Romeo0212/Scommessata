@@ -286,7 +286,8 @@ export function GameOverModal({
                 </button>
               ) : (
                 <div className="col-span-2 py-3 px-3 rounded-xl bg-black/25 border border-amber-200/15 text-center text-xs font-semibold text-amber-100/80">
-                  In attesa che l&apos;host ({onlineRematch.hostName ?? 'Host'}) torni in lobby…
+                  In attesa che l&apos;host ({onlineRematch.hostName ?? 'Host'}) torni in lobby
+                  {view.isExternalSpectator ? ' · Entrerai nella prossima partita!' : '…'}
                 </div>
               )
             ) : (

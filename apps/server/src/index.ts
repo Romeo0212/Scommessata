@@ -783,16 +783,6 @@ export default {
             404,
           );
         }
-        if (roomStatus.status === 'PLAYING') {
-          return jsonResponse(
-            {
-              ok: false,
-              code: 'GAME_ALREADY_STARTED' satisfies RoomErrorCode,
-              message: 'La partita in questa lobby è già iniziata.',
-            },
-            409,
-          );
-        }
         return jsonResponse(verification, 200);
       }
 

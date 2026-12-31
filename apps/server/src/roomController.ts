@@ -76,6 +76,7 @@ export type ScheduledTaskKind =
   | 'blind_reveal'
   | 'trick_advance'
   | 'round_summary_timeout'
+  | 'spectator_disconnect_cleanup'
   | 'abandoned_cleanup';
 
 export interface ScheduledTask {
@@ -97,6 +98,8 @@ export interface InternalMember {
   isBot: boolean;
   botDifficulty?: BotDifficulty;
   connected: boolean;
+  isSpectator?: boolean;
+  disconnectedAtMs?: number;
   replacedByBot?: boolean;
   sessionToken?: string;
   clientId?: string;
@@ -408,11 +411,15 @@ export class RoomController {
    */
   public getDirectoryMetadata(): RoomDirectoryMetadata | null {
     if (!this.state.initialized || !this.state.roomCode) return null;
-    const humanCount = this.state.members.filter((m) => !m.isBot).length;
-    const botCount = this.state.members.filter((m) => m.isBot).length;
+    const nowMs = this.now();
+    const activeMembers = this.state.members.filter(
+      (m) => !this.isExpiredDisconnectedSpectator(m, nowMs),
+    );
+    const humanCount = activeMembers.filter((m) => !m.isBot).length;
+    const botCount = activeMembers.filter((m) => m.isBot).length;
     const host = this.state.hostId ? this.findMember(this.state.hostId) : undefined;
-    const firstHuman = this.state.members.find((m) => !m.isBot);
-    const hostName = host?.name ?? firstHuman?.name ?? this.state.members[0]?.name ?? 'Host';
+    const firstHuman = activeMembers.find((m) => !m.isBot);
+    const hostName = host?.name ?? firstHuman?.name ?? activeMembers[0]?.name ?? 'Host';
 
     return {
       roomCode: this.state.roomCode,
@@ -424,8 +431,66 @@ export class RoomController {
       botCount,
       maxPlayers: MAX_PLAYERS,
       hostName,
-      createdAt: this.state.createdAt || this.now(),
+      createdAt: this.state.createdAt || nowMs,
     };
+  }
+
+  private getDisconnectedSpectatorTimeoutMs(): number {
+    const firstTurnMs =
+      this.state.settings.turnTimerSeconds !== null
+        ? this.state.settings.turnTimerSeconds * 1_000
+        : DISCONNECTED_FIRST_TURN_FALLBACK_MS;
+    return firstTurnMs + DISCONNECTED_GRACE_MS;
+  }
+
+  private isExpiredDisconnectedSpectator(member: InternalMember, nowMs: number): boolean {
+    if (!member.isSpectator || member.connected) return false;
+    if (typeof member.disconnectedAtMs !== 'number') return false;
+    return nowMs >= member.disconnectedAtMs + this.getDisconnectedSpectatorTimeoutMs();
+  }
+
+  private pruneExpiredDisconnectedSpectators(nowMs: number): boolean {
+    let removed = false;
+    const kept: InternalMember[] = [];
+    for (const member of this.state.members) {
+      if (this.isExpiredDisconnectedSpectator(member, nowMs)) {
+        removed = true;
+        if (this.state.chatRateLimitByPlayer) {
+          delete this.state.chatRateLimitByPlayer[member.id];
+        }
+      } else {
+        kept.push(member);
+      }
+    }
+    if (removed) {
+      this.state.members = kept;
+    }
+    return removed;
+  }
+
+  private getNextDisconnectedSpectatorCleanupTask(): ScheduledTask | null {
+    const timeoutMs = this.getDisconnectedSpectatorTimeoutMs();
+    let earliest: { id: string; dueAtMs: number } | null = null;
+    for (const member of this.state.members) {
+      if (!member.isSpectator || member.connected || typeof member.disconnectedAtMs !== 'number') {
+        continue;
+      }
+      const dueAtMs = member.disconnectedAtMs + timeoutMs;
+      if (!earliest || dueAtMs < earliest.dueAtMs) {
+        earliest = { id: member.id, dueAtMs };
+      }
+    }
+    if (!earliest) return null;
+    return {
+      kind: 'spectator_disconnect_cleanup',
+      dueAtMs: earliest.dueAtMs,
+      durationMs: timeoutMs,
+      actingPlayerId: earliest.id,
+    };
+  }
+
+  private getHumanCount(): number {
+    return this.state.members.filter((m) => !m.isBot).length;
   }
 
   private getConnectedHumanCount(): number {
@@ -471,6 +536,24 @@ export class RoomController {
         const oldName = member.name;
         const newName = this.pickBotName([incomingNickname]);
         member.name = newName;
+        if (this.state.gameState) {
+          this.state.gameState = {
+            ...this.state.gameState,
+            players: this.state.gameState.players.map((p) =>
+              p.id === member.id ? { ...p, name: newName } : p,
+            ),
+            ...(this.state.gameState.lastRoundSummary
+              ? {
+                  lastRoundSummary: {
+                    ...this.state.gameState.lastRoundSummary,
+                    players: this.state.gameState.lastRoundSummary.players.map((p) =>
+                      p.playerId === member.id ? { ...p, name: newName } : p,
+                    ),
+                  },
+                }
+              : {}),
+          };
+        }
         notices.push(
           this.createNotice(`Il bot ${oldName} è stato rinominato in ${newName}.`, 'info'),
         );
@@ -498,7 +581,7 @@ export class RoomController {
 
   private getRequiredReadyHumanIds(): string[] {
     return this.state.members
-      .filter((m) => !m.isBot && m.connected)
+      .filter((m) => !m.isBot && !m.isSpectator && m.connected)
       .map((m) => m.id);
   }
 
@@ -517,17 +600,19 @@ export class RoomController {
     }
 
     const connectedHumans = this.state.members.filter((m) => !m.isBot && m.connected);
+    const connectedPlayers = connectedHumans.filter((m) => !m.isSpectator);
+    const candidatePool = connectedPlayers.length > 0 ? connectedPlayers : connectedHumans;
     let nextHost: InternalMember | undefined;
 
-    if (connectedHumans.length > 0) {
+    if (candidatePool.length > 0) {
       if (preferredNextHostId === 'random') {
-        const idx = Math.floor(this.rng() * connectedHumans.length);
-        nextHost = connectedHumans[Math.max(0, Math.min(connectedHumans.length - 1, idx))];
+        const idx = Math.floor(this.rng() * candidatePool.length);
+        nextHost = candidatePool[Math.max(0, Math.min(candidatePool.length - 1, idx))];
       } else if (typeof preferredNextHostId === 'string' && preferredNextHostId.length > 0) {
         nextHost = connectedHumans.find((m) => m.id === preferredNextHostId);
       }
       if (!nextHost) {
-        nextHost = connectedHumans[0];
+        nextHost = candidatePool[0];
       }
     }
 
@@ -702,6 +787,11 @@ export class RoomController {
 
     this.state.activeHumanTurn = preservedHumanTurn;
 
+    const spectatorCleanup = this.getNextDisconnectedSpectatorCleanupTask();
+    if (spectatorCleanup) {
+      candidates.push(spectatorCleanup);
+    }
+
     if (candidates.length === 0) {
       this.armAbandonedCleanupIfNeeded(nowMs);
       return;
@@ -734,12 +824,20 @@ export class RoomController {
    * Reconciles member connectivity flags against the currently open WebSockets (e.g. after hibernation).
    */
   public reconcileConnectedPlayers(connectedPlayerIds: Set<string>): boolean {
-    let changed = false;
+    const nowMs = this.now();
+    let changed = this.pruneExpiredDisconnectedSpectators(nowMs);
     for (const member of this.state.members) {
       if (member.isBot) continue;
       const isConnected = connectedPlayerIds.has(member.id);
       if (member.connected !== isConnected) {
         member.connected = isConnected;
+        if (member.isSpectator) {
+          if (isConnected) {
+            delete member.disconnectedAtMs;
+          } else {
+            member.disconnectedAtMs = nowMs;
+          }
+        }
         changed = true;
       }
     }
@@ -776,13 +874,38 @@ export class RoomController {
     const clientId = sanitizeClientId(params.clientId);
     const notices: RoomNotice[] = [];
 
-    // Existing player reconnecting with their sessionToken
+    this.pruneExpiredDisconnectedSpectators(this.now());
+
+    // Existing player or spectator reconnecting with their sessionToken
     const existing = this.state.members.find((m) => m.sessionToken === token);
     if (existing) {
       const wasDisconnected = !existing.connected;
       const wasReplacedByBot = Boolean(existing.replacedByBot);
+
+      // If this player had been replaced by a bot and 8 other real humans now occupy all slots,
+      // evict any disconnected spectator first or reject with ROOM_FULL so human count never exceeds 8.
+      if (wasReplacedByBot && this.getHumanCount() >= MAX_PLAYERS) {
+        const disconnectedSpecIdx = this.state.members.findIndex(
+          (m) => m.isSpectator && !m.connected,
+        );
+        if (disconnectedSpecIdx !== -1) {
+          const evicted = this.state.members[disconnectedSpecIdx];
+          this.state.members.splice(disconnectedSpecIdx, 1);
+          if (this.state.chatRateLimitByPlayer) {
+            delete this.state.chatRateLimitByPlayer[evicted.id];
+          }
+        }
+        if (this.getHumanCount() >= MAX_PLAYERS) {
+          return errorResult(
+            'ROOM_FULL',
+            `La stanza è piena (massimo ${MAX_PLAYERS} giocatori).`,
+          );
+        }
+      }
+
       existing.connected = true;
       existing.consecutiveDisconnectedTimeouts = 0;
+      delete existing.disconnectedAtMs;
       if (clientId && !existing.clientId) {
         existing.clientId = clientId;
       }
@@ -806,7 +929,14 @@ export class RoomController {
           this.createNotice(`${existing.name} si è riconnesso e ha ripreso il suo posto.`, 'info'),
         );
       } else if (wasDisconnected && this.state.status === 'PLAYING') {
-        notices.push(this.createNotice(`${existing.name} è tornato al tavolo.`, 'info'));
+        notices.push(
+          this.createNotice(
+            existing.isSpectator
+              ? `${existing.name} è tornato a osservare.`
+              : `${existing.name} è tornato al tavolo.`,
+            'info',
+          ),
+        );
       }
 
       // If it is currently this reconnecting player's turn, restore exact baseTurnDeadlineAt
@@ -825,14 +955,25 @@ export class RoomController {
         }
       }
 
+      const currentHost = this.state.hostId ? this.findMember(this.state.hostId) : undefined;
       if (
-        !this.state.hostId ||
-        (this.state.status === 'LOBBY' && !this.findMember(this.state.hostId)?.connected)
+        !currentHost ||
+        (this.state.status === 'LOBBY' && !currentHost.connected) ||
+        (!existing.isSpectator && currentHost.isSpectator && !currentHost.isBot)
       ) {
-        this.state.hostId = existing.id;
+        const hasConnectedPlayingHuman = this.state.members.some(
+          (m) => !m.isBot && !m.isSpectator && m.connected && m.id !== existing.id,
+        );
+        if (!existing.isSpectator || !hasConnectedPlayingHuman) {
+          this.state.hostId = existing.id;
+        }
       }
 
-      if (this.state.status === 'LOBBY' || this.state.scheduledTask?.kind === 'abandoned_cleanup') {
+      if (
+        this.state.status === 'LOBBY' ||
+        this.state.scheduledTask?.kind === 'abandoned_cleanup' ||
+        this.state.scheduledTask?.kind === 'spectator_disconnect_cleanup'
+      ) {
         this.scheduleNextTask();
       }
 
@@ -872,13 +1013,6 @@ export class RoomController {
       );
     }
 
-    if (this.state.status !== 'LOBBY') {
-      return errorResult(
-        'GAME_ALREADY_STARTED',
-        'La partita in questa stanza è già iniziata.',
-      );
-    }
-
     if (clientId && this.state.kickedClientIds?.includes(clientId)) {
       return errorResult('PLAYER_KICKED', PLAYER_KICKED_REJOIN_MESSAGE);
     }
@@ -887,11 +1021,28 @@ export class RoomController {
       return errorResult('LOBBY_NOW_PRIVATE', LOBBY_NOW_PRIVATE_MESSAGE);
     }
 
-    if (this.state.members.length >= MAX_PLAYERS) {
+    const isJoiningAsSpectator = this.state.status === 'PLAYING';
+
+    // Capacity is based strictly on real humans (< MAX_PLAYERS); bots are replaceable.
+    if (this.getHumanCount() >= MAX_PLAYERS) {
+      // If full solely because of a disconnected external spectator, free their slot first
+      const disconnectedSpecIdx = this.state.members.findIndex(
+        (m) => m.isSpectator && !m.connected,
+      );
+      if (disconnectedSpecIdx !== -1) {
+        const evicted = this.state.members[disconnectedSpecIdx];
+        this.state.members.splice(disconnectedSpecIdx, 1);
+        if (this.state.chatRateLimitByPlayer) {
+          delete this.state.chatRateLimitByPlayer[evicted.id];
+        }
+      }
+    }
+
+    if (this.getHumanCount() >= MAX_PLAYERS) {
       return errorResult('ROOM_FULL', `La stanza è piena (massimo ${MAX_PLAYERS} giocatori).`);
     }
 
-    // Disallow duplicate nicknames among human players in the same room
+    // Disallow duplicate nicknames among human players/spectators in the same room
     const duplicateHuman = this.state.members.some(
       (m) => !m.isBot && normalizeNicknameKey(m.name) === incomingKey,
     );
@@ -899,7 +1050,32 @@ export class RoomController {
       return errorResult('NICKNAME_TAKEN', NICKNAME_TAKEN_MESSAGE);
     }
 
-    // If a bot has the same name, automatically rename the bot instead of blocking the human
+    // In LOBBY, if bots filled the remaining seats up to MAX_PLAYERS, replace a bot automatically
+    // (preferring any bot with the same nickname, otherwise the last bot in the list).
+    if (!isJoiningAsSpectator && this.state.members.length >= MAX_PLAYERS) {
+      let botToReplaceIdx = this.state.members.findIndex(
+        (m) => m.isBot && normalizeNicknameKey(m.name) === incomingKey,
+      );
+      if (botToReplaceIdx === -1) {
+        for (let i = this.state.members.length - 1; i >= 0; i -= 1) {
+          if (this.state.members[i].isBot) {
+            botToReplaceIdx = i;
+            break;
+          }
+        }
+      }
+      if (botToReplaceIdx !== -1) {
+        const [removedBot] = this.state.members.splice(botToReplaceIdx, 1);
+        notices.push(
+          this.createNotice(
+            `Il bot ${removedBot.name} ha lasciato il posto a ${nickname}.`,
+            'info',
+          ),
+        );
+      }
+    }
+
+    // If a remaining bot has the same name, automatically rename the bot instead of blocking the human
     this.renameCollidingBots(nickname, notices);
 
     const playerId = `p_${this.state.nextMemberSeq}`;
@@ -910,19 +1086,35 @@ export class RoomController {
       name: nickname,
       isBot: false,
       connected: true,
+      ...(isJoiningAsSpectator ? { isSpectator: true } : {}),
       sessionToken: token,
       ...(clientId ? { clientId } : {}),
       consecutiveDisconnectedTimeouts: 0,
     });
 
     const currentHost = this.state.hostId ? this.findMember(this.state.hostId) : undefined;
-    if (!currentHost || currentHost.isBot || !currentHost.connected) {
+    const hasOtherConnectedPlayingHuman = this.state.members.some(
+      (m) => !m.isBot && !m.isSpectator && m.connected && m.id !== playerId,
+    );
+    if (
+      (!currentHost || currentHost.isBot || !currentHost.connected) &&
+      (!isJoiningAsSpectator || !hasOtherConnectedPlayingHuman)
+    ) {
       this.state.hostId = playerId;
     }
 
-    this.scheduleNextTask();
+    if (!isJoiningAsSpectator || this.state.scheduledTask?.kind === 'abandoned_cleanup') {
+      this.scheduleNextTask();
+    }
 
-    notices.push(this.createNotice(`${nickname} è entrato nella stanza.`, 'info'));
+    notices.push(
+      this.createNotice(
+        isJoiningAsSpectator
+          ? `${nickname} è entrato come spettatore (giocherà dalla prossima partita).`
+          : `${nickname} è entrato nella stanza.`,
+        'info',
+      ),
+    );
     return {
       broadcast: true,
       notices,
@@ -945,12 +1137,30 @@ export class RoomController {
     }
 
     if (this.state.status === 'PLAYING' && this.state.gameState) {
-      notices.push(this.createNotice(`${member.name} si è disconnesso.`, 'warning'));
-      if (this.state.gameState.phase === 'ROUND_SUMMARY') {
-        this.tryAdvanceRoundIfReady(notices);
-      } else if (this.getCurrentActingPlayerId() === playerId || this.getConnectedHumanCount() === 0) {
-        // Re-evaluate turn timer (preserve normal timer, or arm fallback / short grace / abandoned cleanup)
-        this.scheduleNextTask();
+      if (member.isSpectator) {
+        member.disconnectedAtMs = this.now();
+        if (this.getConnectedHumanCount() === 0) {
+          this.scheduleNextTask();
+        } else {
+          const cleanupTask = this.getNextDisconnectedSpectatorCleanupTask();
+          if (
+            cleanupTask &&
+            (!this.state.scheduledTask || cleanupTask.dueAtMs < this.state.scheduledTask.dueAtMs)
+          ) {
+            this.state.scheduledTask = cleanupTask;
+          }
+        }
+      } else {
+        notices.push(this.createNotice(`${member.name} si è disconnesso.`, 'warning'));
+        if (this.state.gameState.phase === 'ROUND_SUMMARY') {
+          this.tryAdvanceRoundIfReady(notices);
+        } else if (
+          this.getCurrentActingPlayerId() === playerId ||
+          this.getConnectedHumanCount() === 0
+        ) {
+          // Re-evaluate turn timer (preserve normal timer, or arm fallback / short grace / abandoned cleanup)
+          this.scheduleNextTask();
+        }
       }
     } else {
       this.scheduleNextTask();
@@ -990,6 +1200,38 @@ export class RoomController {
       }
 
       this.scheduleNextTask();
+      return { broadcast: true, notices };
+    }
+
+    // External spectator leaving during an active game: simply remove them without touching gameState
+    if (member.isSpectator) {
+      const wasHost = this.state.hostId === playerId;
+      this.state.members = this.state.members.filter((m) => m.id !== playerId);
+      if (this.state.chatRateLimitByPlayer) {
+        delete this.state.chatRateLimitByPlayer[playerId];
+      }
+
+      if (!this.hasAnyHumanMember()) {
+        this.state = createEmptyRoomState(this.state.roomCode);
+        return {
+          broadcast: false,
+          notices: [],
+          shouldClearStorage: true,
+        };
+      }
+
+      const notices: RoomNotice[] = [
+        this.createNotice(`${member.name} ha smesso di osservare.`, 'info'),
+      ];
+
+      if (wasHost) {
+        this.transferHostIfNeeded(notices, member.name, nextHostId);
+      }
+
+      if (this.getConnectedHumanCount() === 0) {
+        this.scheduleNextTask();
+      }
+
       return { broadcast: true, notices };
     }
 
@@ -1505,7 +1747,7 @@ export class RoomController {
     }
 
     const member = this.findMember(senderId);
-    if (!member || member.isBot) {
+    if (!member || member.isBot || member.isSpectator) {
       return emptyResult();
     }
 
@@ -1530,7 +1772,7 @@ export class RoomController {
     }
 
     const target = this.findMember(targetPlayerId);
-    if (!target || target.isBot) {
+    if (!target || target.isBot || target.isSpectator) {
       return errorResult('INVALID_ACTION', 'Il giocatore indicato è già un bot o non esiste.');
     }
     if (target.connected) {
@@ -1572,10 +1814,32 @@ export class RoomController {
       return errorResult('NOT_HOST', "Solo l'host può riportare il tavolo in lobby.");
     }
 
-    // Remove substitute bots created from disconnected/left humans; keep original bots & humans
+    // Remove substitute bots created from disconnected/left humans,
+    // drop external spectators who disconnected before the match ended,
+    // and promote connected external spectators to regular lobby players.
     this.state.members = this.state.members
-      .filter((m) => !m.replacedByBot)
-      .map((m) => ({ ...m, consecutiveDisconnectedTimeouts: 0 }));
+      .filter((m) => !m.replacedByBot && !(m.isSpectator && !m.connected))
+      .map((m) => {
+        const next: InternalMember = { ...m, consecutiveDisconnectedTimeouts: 0 };
+        delete next.isSpectator;
+        delete next.disconnectedAtMs;
+        return next;
+      });
+
+    // If promoted spectators + original bots exceed MAX_PLAYERS, remove excess bots from the end
+    let replacedBotsCount = 0;
+    while (this.state.members.length > MAX_PLAYERS) {
+      let lastBotIdx = -1;
+      for (let i = this.state.members.length - 1; i >= 0; i -= 1) {
+        if (this.state.members[i].isBot) {
+          lastBotIdx = i;
+          break;
+        }
+      }
+      if (lastBotIdx === -1) break;
+      this.state.members.splice(lastBotIdx, 1);
+      replacedBotsCount += 1;
+    }
 
     this.state.status = 'LOBBY';
     this.state.gameState = null;
@@ -1586,6 +1850,16 @@ export class RoomController {
     const notices: RoomNotice[] = [
       this.createNotice('Tutti tornati in lobby per una nuova partita!', 'info'),
     ];
+    if (replacedBotsCount > 0) {
+      notices.push(
+        this.createNotice(
+          replacedBotsCount === 1
+            ? '1 bot ha lasciato il posto a un nuovo giocatore.'
+            : `${replacedBotsCount} bot hanno lasciato il posto ai nuovi giocatori.`,
+          'info',
+        ),
+      );
+    }
     this.transferHostIfNeeded(notices);
     this.scheduleNextTask();
 
@@ -1630,7 +1904,7 @@ export class RoomController {
       this.state.status === 'PLAYING' && this.state.gameState
         ? this.state.gameState.players.find((p) => p.id === senderId)
         : undefined;
-    const isSpectator = Boolean(gamePlayer?.eliminated);
+    const isSpectator = Boolean(member.isSpectator || gamePlayer?.eliminated);
 
     const nextSeq = this.state.nextChatSeq ?? 1;
     this.state.nextChatSeq = nextSeq + 1;
@@ -1672,6 +1946,22 @@ export class RoomController {
     const tolerance = options.allowEarlyMs ?? 0;
     if (this.now() + tolerance < task.dueAtMs) {
       return emptyResult();
+    }
+
+    const prunedSpectators = this.pruneExpiredDisconnectedSpectators(this.now() + tolerance);
+
+    if (task.kind === 'spectator_disconnect_cleanup') {
+      this.state.scheduledTask = null;
+      if (!this.hasAnyHumanMember()) {
+        this.state = createEmptyRoomState(this.state.roomCode);
+        return {
+          broadcast: false,
+          notices: [],
+          shouldClearStorage: true,
+        };
+      }
+      this.scheduleNextTask();
+      return { broadcast: prunedSpectators, notices: [] };
     }
 
     if (task.kind === 'abandoned_cleanup') {
@@ -1825,6 +2115,7 @@ export class RoomController {
       ...(m.botDifficulty ? { botDifficulty: m.botDifficulty } : {}),
       connected: m.connected,
       isHost: this.state.hostId === m.id,
+      ...(m.isSpectator ? { isSpectator: true } : {}),
       ...(m.replacedByBot ? { replacedByBot: true } : {}),
       readyForNextRound: readySet.has(m.id),
     }));

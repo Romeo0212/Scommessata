@@ -314,6 +314,7 @@ export function App() {
               remainingSeconds: online.roundSummaryRemainingSeconds,
               timer: online.roundSummaryTimer,
               clockOffsetMs: online.clockOffsetMs,
+              isSpectator: online.view.isExternalSpectator,
             }}
           />
         )}

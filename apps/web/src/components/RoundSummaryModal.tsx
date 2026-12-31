@@ -13,6 +13,7 @@ export interface OnlineRoundReadyMeta {
   remainingSeconds: number | null;
   timer: TimerWindow | null;
   clockOffsetMs: number;
+  isSpectator?: boolean;
 }
 
 interface RoundSummaryModalProps {
@@ -201,28 +202,34 @@ export function RoundSummaryModal({
                   title="Avanzamento automatico fine manche"
                 />
               )}
-              <button
-                type="button"
-                disabled={onlineReady.hasClickedReady}
-                onClick={onContinue}
-                className={`flex-1 flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl font-extrabold text-sm shadow-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e1e18] ${
-                  onlineReady.hasClickedReady
-                    ? 'bg-emerald-800/60 border border-emerald-400/35 text-emerald-100 cursor-default'
-                    : 'bg-amber-400 hover:bg-amber-300 text-amber-950 cursor-pointer'
-                }`}
-              >
-                {onlineReady.hasClickedReady ? (
-                  <>
-                    <Check aria-hidden="true" className="w-4 h-4 text-emerald-300" />
-                    Pronto · In attesa ({onlineReady.readyCount}/{onlineReady.requiredCount})
-                  </>
-                ) : (
-                  <>
-                    Pronto ({onlineReady.readyCount}/{onlineReady.requiredCount})
-                    <ArrowRight aria-hidden="true" className="w-4 h-4" />
-                  </>
-                )}
-              </button>
+              {onlineReady.isSpectator ? (
+                <div className="flex-1 flex items-center justify-center gap-2 py-2.5 sm:py-3 px-3 rounded-xl bg-sky-950/55 border border-sky-400/30 text-sky-100 font-bold text-xs sm:text-sm text-center">
+                  In attesa dei giocatori ({onlineReady.readyCount}/{onlineReady.requiredCount})…
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={onlineReady.hasClickedReady}
+                  onClick={onContinue}
+                  className={`flex-1 flex items-center justify-center gap-2 py-2.5 sm:py-3 rounded-xl font-extrabold text-sm shadow-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e1e18] ${
+                    onlineReady.hasClickedReady
+                      ? 'bg-emerald-800/60 border border-emerald-400/35 text-emerald-100 cursor-default'
+                      : 'bg-amber-400 hover:bg-amber-300 text-amber-950 cursor-pointer'
+                  }`}
+                >
+                  {onlineReady.hasClickedReady ? (
+                    <>
+                      <Check aria-hidden="true" className="w-4 h-4 text-emerald-300" />
+                      Pronto · In attesa ({onlineReady.readyCount}/{onlineReady.requiredCount})
+                    </>
+                  ) : (
+                    <>
+                      Pronto ({onlineReady.readyCount}/{onlineReady.requiredCount})
+                      <ArrowRight aria-hidden="true" className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           ) : (
             <button

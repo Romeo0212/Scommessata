@@ -6,6 +6,7 @@ import {
   BookOpen,
   Bot,
   Download,
+  Eye,
   Globe,
   KeyRound,
   Loader2,
@@ -269,8 +270,7 @@ export function SetupScreen({
     if (
       target &&
       target.visibility === 'private' &&
-      target.status === 'waiting' &&
-      target.humanCount + target.botCount < target.maxPlayers
+      target.humanCount < target.maxPlayers
     ) {
       setSelectedPrivateLobbyId(target.id);
       setPrivateCodeInput('');
@@ -285,15 +285,11 @@ export function SetupScreen({
     }
   }, [tab, onlineErrorCode]);
 
-  // Collapse private code panel if that lobby disappeared or started playing
+  // Collapse private code panel if that lobby disappeared or became full of real humans
   useEffect(() => {
     if (!selectedPrivateLobbyId) return;
     const current = lobbyBrowser.lobbies.find((l) => l.id === selectedPrivateLobbyId);
-    if (
-      !current ||
-      current.status !== 'waiting' ||
-      current.humanCount + current.botCount >= current.maxPlayers
-    ) {
+    if (!current || current.humanCount >= current.maxPlayers) {
       setSelectedPrivateLobbyId(null);
       setPrivateCodeInput('');
       setPrivateCodeError(null);
@@ -467,7 +463,9 @@ export function SetupScreen({
   };
 
   const handleJoinPublicLobby = (entry: PublicLobbyEntry) => {
-    if (!isOnline || !entry.roomCode || entry.status !== 'waiting') return;
+    if (!isOnline || !entry.roomCode || entry.humanCount >= entry.maxPlayers) {
+      return;
+    }
     setLocalError(null);
     lastPublicJoinLobbyIdRef.current = entry.id;
     pendingAutoExpandPrivateLobbyIdRef.current = null;
@@ -1437,13 +1435,11 @@ export function SetupScreen({
                         className="space-y-1.5 list-none p-0 m-0"
                       >
                         {filteredLobbies.map((entry) => {
-                          const totalPlayers = entry.humanCount + entry.botCount;
                           const isInGame = entry.status === 'in_game';
-                          const isFull = !isInGame && totalPlayers >= entry.maxPlayers;
+                          const isFull = entry.humanCount >= entry.maxPlayers;
                           const isPrivate = entry.visibility === 'private';
                           const isPrivateExpanded =
                             isPrivate &&
-                            !isInGame &&
                             !isFull &&
                             selectedPrivateLobbyId === entry.id;
 
@@ -1451,8 +1447,8 @@ export function SetupScreen({
                             <li
                               key={entry.id}
                               className={`rounded-xl border px-2.5 py-2 transition ${
-                                isInGame
-                                  ? 'bg-black/20 border-amber-100/10 opacity-80'
+                                isFull
+                                  ? 'bg-black/20 border-amber-100/10 opacity-75'
                                   : isPrivateExpanded
                                     ? 'bg-black/38 border-amber-300/45'
                                     : 'bg-black/28 border-amber-200/15 hover:border-amber-300/30'
@@ -1498,8 +1494,18 @@ export function SetupScreen({
                                       {isInGame ? 'In corso' : 'In attesa'}
                                     </span>
 
-                                    <span className="tabular-nums font-bold text-amber-100/90">
-                                      {totalPlayers}/{entry.maxPlayers}
+                                    <span
+                                      className="inline-flex items-center gap-0.5 tabular-nums font-bold text-amber-100/90"
+                                      title={`${entry.humanCount} giocatori umani su ${entry.maxPlayers}`}
+                                    >
+                                      <Users
+                                        aria-hidden="true"
+                                        className="w-3 h-3 text-amber-300/85 shrink-0"
+                                      />
+                                      <span>
+                                        {entry.humanCount}/{entry.maxPlayers}
+                                      </span>
+                                      <span className="sr-only"> giocatori umani</span>
                                     </span>
 
                                     {entry.botCount > 0 && (
@@ -1519,16 +1525,7 @@ export function SetupScreen({
                                 </div>
 
                                 <div className="shrink-0">
-                                  {isInGame ? (
-                                    <button
-                                      type="button"
-                                      disabled
-                                      aria-label={`${entry.name}: partita in corso`}
-                                      className="px-2.5 py-1.5 rounded-lg bg-black/35 border border-white/10 text-[11px] font-bold text-amber-100/55 cursor-not-allowed"
-                                    >
-                                      In corso
-                                    </button>
-                                  ) : isFull ? (
+                                  {isFull ? (
                                     <button
                                       type="button"
                                       disabled
@@ -1542,10 +1539,24 @@ export function SetupScreen({
                                       type="button"
                                       disabled={onlineLoading}
                                       onClick={() => handleJoinPublicLobby(entry)}
-                                      aria-label={`Entra nella lobby pubblica ${entry.name}`}
-                                      className="px-3 py-1.5 rounded-lg bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 disabled:opacity-60 text-amber-950 text-[11px] font-extrabold shadow transition cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                                      aria-label={
+                                        isInGame
+                                          ? `Osserva la partita in corso nella lobby pubblica ${entry.name}`
+                                          : `Entra nella lobby pubblica ${entry.name}`
+                                      }
+                                      className={
+                                        isInGame
+                                          ? 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-300/45 disabled:opacity-60 text-sky-100 text-[11px] font-bold shadow transition cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300'
+                                          : 'px-3 py-1.5 rounded-lg bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 disabled:opacity-60 text-amber-950 text-[11px] font-extrabold shadow transition cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300'
+                                      }
                                     >
-                                      Entra
+                                      {isInGame && (
+                                        <Eye
+                                          aria-hidden="true"
+                                          className="w-3 h-3 text-sky-300 shrink-0"
+                                        />
+                                      )}
+                                      <span>{isInGame ? 'Osserva' : 'Entra'}</span>
                                     </button>
                                   ) : (
                                     <button
@@ -1556,16 +1567,28 @@ export function SetupScreen({
                                       aria-label={
                                         isPrivateExpanded
                                           ? `Chiudi richiesta codice per ${entry.name}`
-                                          : `Inserisci codice per la lobby privata ${entry.name}`
+                                          : isInGame
+                                            ? `Inserisci codice per osservare la lobby privata ${entry.name}`
+                                            : `Inserisci codice per la lobby privata ${entry.name}`
                                       }
                                       onClick={() => handleTogglePrivateLobby(entry.id)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-400/18 hover:bg-amber-400/28 border border-amber-300/45 text-amber-100 text-[11px] font-bold transition cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 ${
+                                        isInGame
+                                          ? 'bg-sky-500/18 hover:bg-sky-500/28 border-sky-300/45 text-sky-100 focus-visible:ring-sky-300'
+                                          : 'bg-amber-400/18 hover:bg-amber-400/28 border-amber-300/45 text-amber-100 focus-visible:ring-amber-400'
+                                      }`}
                                     >
                                       <KeyRound
                                         aria-hidden="true"
-                                        className="w-3 h-3 text-amber-300"
+                                        className={`w-3 h-3 ${isInGame ? 'text-sky-300' : 'text-amber-300'}`}
                                       />
-                                      <span>{isPrivateExpanded ? 'Chiudi' : 'Entra'}</span>
+                                      <span>
+                                        {isPrivateExpanded
+                                          ? 'Chiudi'
+                                          : isInGame
+                                            ? 'Osserva'
+                                            : 'Entra'}
+                                      </span>
                                     </button>
                                   )}
                                 </div>
@@ -1582,7 +1605,9 @@ export function SetupScreen({
                                     htmlFor={`private-code-input-${entry.id}`}
                                     className="block text-[11px] font-semibold text-amber-200/90"
                                   >
-                                    Inserisci il codice stanza per &laquo;{entry.name}&raquo;
+                                    {isInGame
+                                      ? `Inserisci il codice stanza per osservare «${entry.name}»`
+                                      : `Inserisci il codice stanza per «${entry.name}»`}
                                   </label>
                                   <div className="flex items-stretch gap-1.5">
                                     <input

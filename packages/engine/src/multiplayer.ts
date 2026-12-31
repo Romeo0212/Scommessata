@@ -152,6 +152,7 @@ export interface RoomMember {
   botDifficulty?: BotDifficulty;
   connected: boolean;
   isHost: boolean;
+  isSpectator?: boolean;
   replacedByBot?: boolean;
   readyForNextRound: boolean;
 }

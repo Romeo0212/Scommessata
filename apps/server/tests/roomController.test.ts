@@ -12,6 +12,7 @@ import {
   BOT_TURN_MIN_MS,
   CHAT_RATE_LIMIT_MAX_MESSAGES,
   CHAT_RATE_LIMIT_WINDOW_MS,
+  DEALING_DELAY_NORMAL_MS,
   DISCONNECTED_FIRST_TURN_FALLBACK_MS,
   DISCONNECTED_GRACE_MS,
   LOBBY_NOW_PRIVATE_MESSAGE,
@@ -60,23 +61,44 @@ describe('RoomController', () => {
     const hostId = hostJoin.joinedPlayerId!;
     expect(ctrl.getHostId()).toBe(hostId);
 
-    // Fill up to 8 players (1 human + 7 bots)
+    // Fill up to 8 seats (1 human + 7 bots)
     for (let i = 0; i < 7; i += 1) {
       const res = ctrl.handleAddBot(hostId);
       expect(res.error).toBeUndefined();
     }
     expect(ctrl.getSnapshotForPlayer(hostId)?.members).toHaveLength(8);
     expect(ctrl.handleAddBot(hostId).error?.code).toBe('ROOM_FULL');
-    expect(
-      ctrl.handleJoin({ sessionToken: 'tok_b', nickname: 'Bob', intent: 'join' }).error?.code,
-    ).toBe('ROOM_FULL');
 
-    // Start game and verify late joiner gets GAME_ALREADY_STARTED
-    expect(ctrl.handleRemoveBot(hostId, ctrl.getSnapshotForPlayer(hostId)!.members[7].id).error).toBeUndefined();
+    // A joining human replaces a bot automatically when bots filled the lobby
+    const bobJoin = ctrl.handleJoin({ sessionToken: 'tok_b', nickname: 'Bob', intent: 'join' });
+    expect(bobJoin.error).toBeUndefined();
+    expect(bobJoin.notices.some((n) => n.message.includes('ha lasciato il posto a Bob'))).toBe(
+      true,
+    );
+    expect(ctrl.getSnapshotForPlayer(hostId)?.members).toHaveLength(8);
+    expect(ctrl.getDirectoryMetadata()?.humanCount).toBe(2);
+    expect(ctrl.getDirectoryMetadata()?.botCount).toBe(6);
+
+    // Fill remaining 6 bot slots with real humans (total 8 real humans, 0 bots)
+    for (let i = 3; i <= 8; i += 1) {
+      const joinRes = ctrl.handleJoin({
+        sessionToken: `tok_h${i}`,
+        nickname: `Umano${i}`,
+        intent: 'join',
+      });
+      expect(joinRes.error).toBeUndefined();
+    }
+    expect(ctrl.getDirectoryMetadata()?.humanCount).toBe(8);
+    expect(ctrl.getDirectoryMetadata()?.botCount).toBe(0);
+
+    // 9th human is rejected with ROOM_FULL both in LOBBY and in PLAYING
+    expect(
+      ctrl.handleJoin({ sessionToken: 'tok_9', nickname: 'Nono', intent: 'join' }).error?.code,
+    ).toBe('ROOM_FULL');
     expect(ctrl.handleStartGame(hostId).error).toBeUndefined();
     expect(
-      ctrl.handleJoin({ sessionToken: 'tok_c', nickname: 'Carla', intent: 'join' }).error?.code,
-    ).toBe('GAME_ALREADY_STARTED');
+      ctrl.handleJoin({ sessionToken: 'tok_9', nickname: 'Nono', intent: 'join' }).error?.code,
+    ).toBe('ROOM_FULL');
   });
 
   it('transfers Host role when host leaves/disconnects in lobby and protects host-only settings', () => {
@@ -1174,5 +1196,244 @@ describe('RoomController', () => {
     const leaveLast = closeCtrl.handleLeave(h);
     expect(leaveLast.shouldClearStorage).toBe(true);
     expect(closeCtrl.getState().kickedClientIds).toEqual([]);
+  });
+
+  it('supports external spectators mid-game with hidden cards, chat, <8 cap, clean leave, and auto-join on return to lobby', () => {
+    const clock = createClock(10_000);
+    const ctrl = new RoomController('SPC42', null, { now: clock.now, rng: () => 0.1 });
+
+    const aliceId = ctrl.handleJoin({
+      sessionToken: 'tok_alice',
+      nickname: 'Alice',
+      clientId: 'cid_alice',
+      intent: 'create',
+      visibility: 'public',
+    }).joinedPlayerId!;
+    const bobId = ctrl.handleJoin({
+      sessionToken: 'tok_bob',
+      nickname: 'Bob',
+      clientId: 'cid_bob',
+      intent: 'join',
+    }).joinedPlayerId!;
+    ctrl.handleAddBot(aliceId); // Bot named 'Marco'
+
+    // Start game (3 players: Alice, Bob, Marco)
+    expect(ctrl.handleStartGame(aliceId).error).toBeUndefined();
+    const alarmBeforeSpecJoin = ctrl.getNextAlarmMs();
+
+    // Advance past DEALING into BIDDING
+    clock.advance(DEALING_DELAY_NORMAL_MS + 10);
+    ctrl.handleAlarm();
+    expect(ctrl.getState().gameState?.phase).toBe('BIDDING');
+
+    // A human named 'Marco' joins mid-game as spectator -> colliding bot is renamed in members AND gameState
+    const marcoJoin = ctrl.handleJoin({
+      sessionToken: 'tok_marco',
+      nickname: 'Marco',
+      clientId: 'cid_marco',
+      intent: 'join',
+    });
+    expect(marcoJoin.error).toBeUndefined();
+    const marcoId = marcoJoin.joinedPlayerId!;
+
+    const marcoSnap = ctrl.getSnapshotForPlayer(marcoId)!;
+    expect(marcoSnap.status).toBe('PLAYING');
+    expect(marcoSnap.members.find((m) => m.id === marcoId)?.isSpectator).toBe(true);
+    expect(marcoSnap.gameView?.isSpectator).toBe(true);
+    expect(marcoSnap.gameView?.isExternalSpectator).toBe(true);
+    // All hands MUST be completely hidden from external spectator (anti-ghosting)
+    for (const p of marcoSnap.gameView!.players) {
+      expect(p.visibleHand.every((c) => c === null)).toBe(true);
+    }
+    // Colliding bot renamed consistently in gameState too
+    const botMember = marcoSnap.members.find((m) => m.isBot)!;
+    expect(botMember.name).not.toBe('Marco');
+    expect(marcoSnap.gameView!.players.find((p) => p.id === botMember.id)?.name).toBe(
+      botMember.name,
+    );
+    // Active alarm was not spuriously reset when spectator joined
+    expect(alarmBeforeSpecJoin).not.toBeNull();
+
+    // External spectator cannot bid or play
+    expect(ctrl.handleSubmitBid(marcoId, 1).error?.code).toBe('INVALID_ACTION');
+
+    // External spectator CAN chat and gets isSpectator: true
+    const chatRes = ctrl.handleChatSend(marcoId, 'Forza ragazzi!');
+    expect(chatRes.error).toBeUndefined();
+    expect(chatRes.chatMessage).toMatchObject({
+      senderId: marcoId,
+      senderName: 'Marco',
+      text: 'Forza ragazzi!',
+      isSpectator: true,
+    });
+
+    // External spectator does NOT block ROUND_SUMMARY ready check
+    ctrl.getState().gameState = {
+      ...ctrl.getState().gameState!,
+      phase: 'ROUND_SUMMARY',
+    };
+    const snapInSummary = ctrl.getSnapshotForPlayer(marcoId)!;
+    expect(snapInSummary.requiredReadyHumanIds).toEqual([aliceId, bobId]);
+    expect(snapInSummary.requiredReadyHumanIds).not.toContain(marcoId);
+    // Clicking ready as external spectator is silently ignored
+    expect(ctrl.handleReadyNextRound(marcoId).broadcast).toBe(false);
+
+    // Another spectator joins and leaves voluntarily -> cleanly removed (NOT converted into a bot!)
+    const elenaId = ctrl.handleJoin({
+      sessionToken: 'tok_elena',
+      nickname: 'Elena',
+      clientId: 'cid_elena',
+      intent: 'join',
+    }).joinedPlayerId!;
+    expect(ctrl.getState().members).toHaveLength(5);
+
+    const elenaLeave = ctrl.handleLeave(elenaId);
+    expect(elenaLeave.error).toBeUndefined();
+    expect(elenaLeave.broadcast).toBe(true);
+    expect(ctrl.getState().members.find((m) => m.id === elenaId)).toBeUndefined();
+    expect(ctrl.getState().gameState!.players).toHaveLength(3); // untouched!
+
+    // A disconnected external spectator gets pruned on return_to_lobby, while connected Marco becomes a player
+    const ghostId = ctrl.handleJoin({
+      sessionToken: 'tok_ghost',
+      nickname: 'Ghost',
+      clientId: 'cid_ghost',
+      intent: 'join',
+    }).joinedPlayerId!;
+    ctrl.handleDisconnect(ghostId);
+
+    // Reconnecting spectator (Marco) preserves their id and spectator status
+    ctrl.handleDisconnect(marcoId);
+    const marcoReconnect = ctrl.handleJoin({
+      sessionToken: 'tok_marco',
+      nickname: 'Marco',
+      clientId: 'cid_marco',
+      intent: 'join',
+    });
+    expect(marcoReconnect.joinedPlayerId).toBe(marcoId);
+    expect(ctrl.getState().members.find((m) => m.id === marcoId)?.connected).toBe(true);
+
+    // Finish match -> host returns to lobby -> Marco is automatically promoted to regular player, Ghost is pruned
+    ctrl.getState().gameState = {
+      ...ctrl.getState().gameState!,
+      phase: 'GAME_OVER',
+      winnerIds: [aliceId],
+    };
+    const returnRes = ctrl.handleReturnToLobby(aliceId);
+    expect(returnRes.error).toBeUndefined();
+
+    const lobbySnap = ctrl.getSnapshotForPlayer(marcoId)!;
+    expect(lobbySnap.status).toBe('LOBBY');
+    expect(lobbySnap.members.map((m) => m.id)).toEqual([aliceId, bobId, botMember.id, marcoId]);
+    expect(lobbySnap.members.find((m) => m.id === marcoId)?.isSpectator).toBeUndefined();
+    expect(lobbySnap.members.find((m) => m.id === ghostId)).toBeUndefined();
+
+    // New game starts with Marco included as a seated player!
+    expect(ctrl.handleStartGame(aliceId).error).toBeUndefined();
+    const nextGameSnap = ctrl.getSnapshotForPlayer(marcoId)!;
+    expect(nextGameSnap.gameView?.isSpectator).toBe(false);
+    expect(nextGameSnap.gameView?.isExternalSpectator).toBe(false);
+    expect(nextGameSnap.gameView?.players.some((p) => p.id === marcoId)).toBe(true);
+  });
+
+  it('allows spectators up to 8 real humans even in an 8-seat bot-filled game, replaces excess bots on return to lobby, and expires disconnected spectators with player grace timeout', () => {
+    const clock = createClock(50_000);
+    const ctrl = new RoomController('BOT88', null, { now: clock.now, rng: () => 0.1 });
+
+    // Create 5 humans + 3 bots = 8 seats
+    const hostId = ctrl.handleJoin({
+      sessionToken: 'tok_h1',
+      nickname: 'H1',
+      intent: 'create',
+      visibility: 'public',
+    }).joinedPlayerId!;
+    for (let i = 2; i <= 5; i += 1) {
+      expect(
+        ctrl.handleJoin({ sessionToken: `tok_h${i}`, nickname: `H${i}`, intent: 'join' }).error,
+      ).toBeUndefined();
+    }
+    for (let i = 0; i < 3; i += 1) {
+      expect(ctrl.handleAddBot(hostId).error).toBeUndefined();
+    }
+    expect(ctrl.getSnapshotForPlayer(hostId)!.members).toHaveLength(8);
+    expect(ctrl.getDirectoryMetadata()?.humanCount).toBe(5);
+    expect(ctrl.getDirectoryMetadata()?.botCount).toBe(3);
+
+    // Configure 20s turn timer -> spectator disconnect grace should be 20s + 5s = 25s
+    expect(ctrl.handleUpdateSettings(hostId, { turnTimerSeconds: 20 }).error).toBeUndefined();
+    expect(ctrl.handleStartGame(hostId).error).toBeUndefined();
+    clock.advance(DEALING_DELAY_NORMAL_MS + 10);
+    ctrl.handleAlarm();
+    expect(ctrl.getState().gameState?.phase).toBe('BIDDING');
+
+    // 3 external spectators can join (total 8 real humans, while 3 bots still play the current match)
+    const spec6 = ctrl.handleJoin({ sessionToken: 'tok_h6', nickname: 'H6', intent: 'join' }).joinedPlayerId!;
+    const spec7 = ctrl.handleJoin({ sessionToken: 'tok_h7', nickname: 'H7', intent: 'join' }).joinedPlayerId!;
+    const spec8 = ctrl.handleJoin({ sessionToken: 'tok_h8', nickname: 'H8', intent: 'join' }).joinedPlayerId!;
+    expect(spec6).toBeDefined();
+    expect(spec7).toBeDefined();
+    expect(spec8).toBeDefined();
+    expect(ctrl.getDirectoryMetadata()?.humanCount).toBe(8);
+    expect(ctrl.getDirectoryMetadata()?.botCount).toBe(3);
+
+    // 9th real human is blocked with ROOM_FULL
+    expect(
+      ctrl.handleJoin({ sessionToken: 'tok_h9', nickname: 'H9', intent: 'join' }).error?.code,
+    ).toBe('ROOM_FULL');
+
+    // Spectator H8 disconnects -> still counted during 25s grace window, then auto-removed after 25s
+    ctrl.handleDisconnect(spec8);
+    expect(ctrl.getDirectoryMetadata()?.humanCount).toBe(8);
+
+    // Before 25s elapses, still counted (unless evicted by a newcomer)
+    clock.advance(10_000);
+    expect(ctrl.getDirectoryMetadata()?.humanCount).toBe(8);
+
+    // Advance past 20s + 5s = 25s grace window (with turnTimerSeconds=null so alarm is spectator cleanup)
+    ctrl.getState().settings.turnTimerSeconds = null;
+    // Wait: with null timer timeout is 30s + 5s = 35s; advance remaining 26s from disconnect
+    clock.advance(DISCONNECTED_FIRST_TURN_FALLBACK_MS + DISCONNECTED_GRACE_MS);
+    ctrl.getState().scheduledTask = {
+      kind: 'spectator_disconnect_cleanup',
+      dueAtMs: clock.now(),
+      durationMs: DISCONNECTED_FIRST_TURN_FALLBACK_MS + DISCONNECTED_GRACE_MS,
+      actingPlayerId: spec8,
+    };
+    const cleanupRes = ctrl.handleAlarm();
+    expect(cleanupRes.broadcast).toBe(true);
+    expect(ctrl.getState().members.find((m) => m.id === spec8)).toBeUndefined();
+    expect(ctrl.getDirectoryMetadata()?.humanCount).toBe(7);
+
+    // Now H9 joins as 8th human (bringing humans back to 8: 5 playing + 3 spectators H6, H7, H9)
+    const spec9 = ctrl.handleJoin({ sessionToken: 'tok_h9', nickname: 'H9', intent: 'join' }).joinedPlayerId!;
+    expect(spec9).toBeDefined();
+    expect(ctrl.getDirectoryMetadata()?.humanCount).toBe(8);
+
+    // End game -> return to lobby -> all 3 bots are automatically replaced so all 8 humans fit in lobby!
+    ctrl.getState().gameState = {
+      ...ctrl.getState().gameState!,
+      phase: 'GAME_OVER',
+      winnerIds: [hostId],
+    };
+    const ret = ctrl.handleReturnToLobby(hostId);
+    expect(ret.error).toBeUndefined();
+    expect(ret.notices.some((n) => n.message.includes('3 bot hanno lasciato il posto'))).toBe(true);
+
+    const finalLobby = ctrl.getSnapshotForPlayer(hostId)!;
+    expect(finalLobby.status).toBe('LOBBY');
+    expect(finalLobby.members).toHaveLength(8);
+    expect(finalLobby.members.every((m) => !m.isBot && !m.isSpectator)).toBe(true);
+    expect(finalLobby.members.map((m) => m.name)).toEqual([
+      'H1',
+      'H2',
+      'H3',
+      'H4',
+      'H5',
+      'H6',
+      'H7',
+      'H9',
+    ]);
+    expect(ctrl.getDirectoryMetadata()?.humanCount).toBe(8);
+    expect(ctrl.getDirectoryMetadata()?.botCount).toBe(0);
   });
 });

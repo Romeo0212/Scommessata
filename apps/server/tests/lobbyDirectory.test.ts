@@ -176,7 +176,7 @@ describe('LobbyDirectoryController', () => {
     expect(missing.ok).toBe(false);
     if (!missing.ok) expect(missing.code).toBe('ROOM_NOT_FOUND');
 
-    // Once private lobby moves to in_game, verifyLobbyCode rejects with GAME_ALREADY_STARTED
+    // Once private lobby moves to in_game, verifyLobbyCode still succeeds for valid code (allows spectating)
     dir.upsertLobby({
       roomCode: 'PRV78',
       name: 'Club Segreto',
@@ -188,8 +188,7 @@ describe('LobbyDirectoryController', () => {
       hostName: 'Bob',
     });
     const inGameCheck = dir.verifyLobbyCode({ lobbyId: privateEntry.id, roomCode: 'PRV78' });
-    expect(inGameCheck.ok).toBe(false);
-    if (!inGameCheck.ok) expect(inGameCheck.code).toBe('GAME_ALREADY_STARTED');
+    expect(inGameCheck).toEqual({ ok: true, roomCode: 'PRV78' });
   });
 
   it('orders waiting lobbies ahead of in_game lobbies and expires stale ghost lobbies via TTL', () => {
@@ -347,15 +346,22 @@ describe('RoomController + LobbyDirectory lifecycle integration', () => {
     entry = dir.listLobbies().lobbies[0];
     expect(entry.status).toBe('in_game');
 
-    // While in_game, new players cannot join...
+    // While in_game with < 8 players, newcomers can join as external spectators (hidden cards)
     const lateNewcomer = ctrl.handleJoin({
       sessionToken: 'tok_carla',
       nickname: 'Carla',
       intent: 'join',
     });
-    expect(lateNewcomer.error?.code).toBe('GAME_ALREADY_STARTED');
+    expect(lateNewcomer.error).toBeUndefined();
+    const carlaId = lateNewcomer.joinedPlayerId!;
+    const carlaSnap = ctrl.getSnapshotForPlayer(carlaId)!;
+    expect(carlaSnap.members.find((m) => m.id === carlaId)?.isSpectator).toBe(true);
+    expect(carlaSnap.gameView?.isExternalSpectator).toBe(true);
+    expect(
+      carlaSnap.gameView?.players.every((p) => p.visibleHand.every((c) => c === null)),
+    ).toBe(true);
 
-    // ...but existing players with a valid sessionToken CAN disconnect and rejoin seamlessly
+    // ...and existing players with a valid sessionToken CAN disconnect and rejoin seamlessly
     ctrl.handleDisconnect(p2);
     const bobReconnect = ctrl.handleJoin({
       sessionToken: 'tok_bob',
@@ -365,7 +371,7 @@ describe('RoomController + LobbyDirectory lifecycle integration', () => {
     expect(bobReconnect.error).toBeUndefined();
     expect(bobReconnect.joinedPlayerId).toBe(p2);
 
-    // 4. Finish game -> host returns to lobby -> status transitions back to waiting and newcomers can join!
+    // 4. Finish game -> host returns to lobby -> status transitions back to waiting and Carla becomes a player!
     const gameOver = applyAction(
       {
         ...ctrl.getState().gameState!,

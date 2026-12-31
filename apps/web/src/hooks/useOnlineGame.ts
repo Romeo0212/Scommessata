@@ -562,7 +562,7 @@ export function useOnlineGame(): UseOnlineGameResult {
   useEffect(() => {
     const view = room?.gameView;
     const myId = room?.yourPlayerId;
-    if (!view || !myId) return;
+    if (!view || !myId || view.isExternalSpectator) return;
 
     if (
       (view.phase === 'ROUND_SUMMARY' || view.phase === 'GAME_OVER') &&

@@ -209,7 +209,7 @@ function OpponentSeat({
   isActiveTurn,
   isTrickWinner,
   isBlindRound,
-  isSpectator,
+  canSeeAllCards,
   spectatorDense,
   dense,
   isMobile,
@@ -226,7 +226,7 @@ function OpponentSeat({
   isActiveTurn: boolean;
   isTrickWinner: boolean;
   isBlindRound: boolean;
-  isSpectator: boolean;
+  canSeeAllCards: boolean;
   spectatorDense: boolean;
   dense: boolean;
   isMobile?: boolean;
@@ -237,8 +237,9 @@ function OpponentSeat({
   clockOffsetMs?: number;
   onReplaceWithBot?: () => void;
 }) {
-  const showOpenCards = isBlindRound || isSpectator;
-  const showSpectatorHand = isSpectator && !isBlindRound && !player.eliminated && player.cardCount > 0;
+  const showOpenCards = player.visibleHand.some((card) => card !== null);
+  const showSpectatorHand =
+    canSeeAllCards && !isBlindRound && !player.eliminated && player.cardCount > 0;
   const miniCardLimit = Math.min(player.cardCount, 5);
 
   return (
@@ -505,8 +506,10 @@ export function GameTable({
   const [selectedAceCardId, setSelectedAceCardId] = useState<CardId | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [showHostTransferModal, setShowHostTransferModal] = useState(false);
+  const [showSpectatorsPopover, setShowSpectatorsPopover] = useState(false);
   const aceCardButtonRef = useRef<HTMLButtonElement | null>(null);
   const aceHighButtonRef = useRef<HTMLButtonElement | null>(null);
+  const spectatorsPopoverRef = useRef<HTMLDivElement | null>(null);
   const lastPhaseKeyRef = useRef('');
   const lastBlindRoundRef = useRef<number | null>(null);
   const lastNoticeIdRef = useRef<string | null>(null);
@@ -514,9 +517,12 @@ export function GameTable({
   const prevConnStatusRef = useRef<OnlineTableMeta['connectionStatus'] | null>(null);
   const { isMobile, isShortLandscape } = useViewportLayout();
 
-  const humanPlayer = view.players.find((p) => p.id === humanId)!;
+  const humanPlayer = view.players.find((p) => p.id === humanId);
+  const isExternalSpectator = view.isExternalSpectator || !humanPlayer;
+  const isEliminatedSpectator = view.isSpectator && !isExternalSpectator;
+  const canSeeAllCards = isEliminatedSpectator;
   const dealer = view.players.find((p) => p.seatIndex === view.dealerSeatIndex);
-  const isHumanDealer = humanPlayer.seatIndex === view.dealerSeatIndex;
+  const isHumanDealer = Boolean(humanPlayer && humanPlayer.seatIndex === view.dealerSeatIndex);
   const isHumanBidding = view.phase === 'BIDDING' && view.turnPlayerId === humanId;
   const isHumanPlaying = view.phase === 'PLAYING_TRICK' && view.turnPlayerId === humanId;
   const isHumanBlindAce =
@@ -536,31 +542,44 @@ export function GameTable({
     return getClockwiseFirstActiveId(view);
   }, [view]);
 
-  // Opponents ordered clockwise starting right after human seat
+  // Seated players rendered around the oval perimeter:
+  // - Seated player: opponents ordered clockwise starting right after human seat
+  // - External spectator: all seated players ordered clockwise by seatIndex
   const orderedOpponents = useMemo(() => {
+    if (!humanPlayer) {
+      return [...view.players].sort((a, b) => a.seatIndex - b.seatIndex);
+    }
     const others = view.players.filter((p) => p.id !== humanId);
     return others.sort((a, b) => {
       const da = (a.seatIndex - humanPlayer.seatIndex + view.players.length) % view.players.length;
       const db = (b.seatIndex - humanPlayer.seatIndex + view.players.length) % view.players.length;
       return da - db;
     });
-  }, [view.players, humanId, humanPlayer.seatIndex]);
+  }, [view.players, humanId, humanPlayer]);
 
   const totalPlayers = view.players.length;
 
-  // Pure mathematical polar angles: i = 0 is human at 90° (6 o'clock), proceeding clockwise
+  // Pure mathematical polar angles: i = 0 at 90° (6 o'clock), proceeding clockwise
   const playerPolarMap = useMemo(() => {
     const map = new Map<string, { cos: number; sin: number }>();
-    const humanAngleRad = Math.PI / 2;
-    map.set(humanId, { cos: Math.cos(humanAngleRad), sin: Math.sin(humanAngleRad) });
-    orderedOpponents.forEach((opp, idx) => {
-      const i = idx + 1;
-      const angleDeg = 90 + (i * 360) / totalPlayers;
-      const angleRad = (angleDeg * Math.PI) / 180;
-      map.set(opp.id, { cos: Math.cos(angleRad), sin: Math.sin(angleRad) });
-    });
+    if (humanPlayer) {
+      const humanAngleRad = Math.PI / 2;
+      map.set(humanId, { cos: Math.cos(humanAngleRad), sin: Math.sin(humanAngleRad) });
+      orderedOpponents.forEach((opp, idx) => {
+        const i = idx + 1;
+        const angleDeg = 90 + (i * 360) / totalPlayers;
+        const angleRad = (angleDeg * Math.PI) / 180;
+        map.set(opp.id, { cos: Math.cos(angleRad), sin: Math.sin(angleRad) });
+      });
+    } else {
+      orderedOpponents.forEach((player, idx) => {
+        const angleDeg = 90 + (idx * 360) / totalPlayers;
+        const angleRad = (angleDeg * Math.PI) / 180;
+        map.set(player.id, { cos: Math.cos(angleRad), sin: Math.sin(angleRad) });
+      });
+    }
     return map;
-  }, [humanId, orderedOpponents, totalPlayers]);
+  }, [humanId, humanPlayer, orderedOpponents, totalPlayers]);
 
   // Reset inline Ace picker whenever turn/phase changes
   useEffect(() => {
@@ -584,10 +603,54 @@ export function GameTable({
 
   const otherConnectedHumans = useMemo(() => {
     if (!online) return [];
-    return Object.values(online.membersById)
-      .filter((m) => !m.isBot && m.connected && m.id !== humanId)
-      .map((m) => ({ id: m.id, name: m.name }));
+    const members = Object.values(online.membersById);
+    const playing = members.filter(
+      (m) => !m.isBot && !m.isSpectator && m.connected && m.id !== humanId,
+    );
+    const pool =
+      playing.length > 0
+        ? playing
+        : members.filter((m) => !m.isBot && m.connected && m.id !== humanId);
+    return pool.map((m) => ({ id: m.id, name: m.name }));
   }, [online, humanId]);
+
+  const externalSpectators = useMemo(() => {
+    if (!online) return [];
+    return Object.values(online.membersById).filter(
+      (m) => !m.isBot && m.isSpectator && m.connected,
+    );
+  }, [online]);
+
+  const selfSpectatorMember = isExternalSpectator ? online?.membersById[humanId] : undefined;
+
+  useEffect(() => {
+    if (showSpectatorsPopover && externalSpectators.length === 0) {
+      setShowSpectatorsPopover(false);
+    }
+  }, [showSpectatorsPopover, externalSpectators.length]);
+
+  useEffect(() => {
+    if (!showSpectatorsPopover) return undefined;
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (target && spectatorsPopoverRef.current?.contains(target)) return;
+      setShowSpectatorsPopover(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowSpectatorsPopover(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showSpectatorsPopover]);
 
   useEffect(() => {
     if (showHostTransferModal && (!online?.isHost || otherConnectedHumans.length < 2)) {
@@ -777,12 +840,16 @@ export function GameTable({
   }
 
   const blindOwnCard =
-    view.isBlindRound && humanPlayer.cardCount > 0 ? humanPlayer.visibleHand[0] : null;
-  const blindOwnFaceDown =
-    view.isBlindRound &&
-    humanPlayer.cardCount > 0 &&
-    (view.phase === 'DEALING' || view.phase === 'BIDDING') &&
-    !view.isSpectator;
+    humanPlayer && view.isBlindRound && humanPlayer.cardCount > 0
+      ? humanPlayer.visibleHand[0]
+      : null;
+  const blindOwnFaceDown = Boolean(
+    humanPlayer &&
+      view.isBlindRound &&
+      humanPlayer.cardCount > 0 &&
+      (view.phase === 'DEALING' || view.phase === 'BIDDING') &&
+      !view.isSpectator,
+  );
 
   const activeOpponentsCount = orderedOpponents.filter((p) => !p.eliminated).length;
   const spectatorDense = activeOpponentsCount >= 5;
@@ -843,6 +910,78 @@ export function GameTable({
               <span className="sr-only">Stanza </span>
               {online.roomCode}
             </span>
+          )}
+          {online && externalSpectators.length > 0 && (
+            <div ref={spectatorsPopoverRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setShowSpectatorsPopover((prev) => !prev)}
+                aria-expanded={showSpectatorsPopover}
+                aria-controls="spectators-list-popover"
+                aria-label={
+                  externalSpectators.length === 1
+                    ? '1 spettatore in attesa: mostra elenco'
+                    : `${externalSpectators.length} spettatori in attesa: mostra elenco`
+                }
+                title={`Spettatori in attesa: ${externalSpectators.map((s) => s.name).join(', ')}`}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border text-[10px] sm:text-xs font-bold tabular-nums transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 ${
+                  showSpectatorsPopover
+                    ? 'bg-sky-500/25 border-sky-300/65 text-sky-50'
+                    : 'bg-sky-950/70 hover:bg-sky-900/75 border-sky-400/35 text-sky-200'
+                }`}
+              >
+                <Eye aria-hidden="true" className="w-3 h-3 text-sky-300 shrink-0" />
+                <span>{externalSpectators.length}</span>
+              </button>
+
+              <AnimatePresence>
+                {showSpectatorsPopover && (
+                  <motion.div
+                    id="spectators-list-popover"
+                    role="region"
+                    aria-label="Spettatori in attesa"
+                    initial={{ opacity: 0, y: -4, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                    transition={{ duration: 0.14 }}
+                    className="absolute right-0 top-full mt-1.5 z-50 w-52 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-[#0a1d16]/96 border border-sky-400/40 p-2.5 shadow-[0_14px_34px_rgba(0,0,0,0.7)] backdrop-blur-md text-amber-50"
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-sky-300/20">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-sky-200">
+                        <Eye aria-hidden="true" className="w-3 h-3 text-sky-300 shrink-0" />
+                        Spettatori ({externalSpectators.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowSpectatorsPopover(false)}
+                        aria-label="Chiudi elenco spettatori"
+                        className="p-0.5 rounded text-sky-200/75 hover:text-white hover:bg-white/10 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
+                      >
+                        <X aria-hidden="true" className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <ul className="space-y-1 max-h-40 overflow-y-auto parlor-scrollbar list-none p-0 m-0">
+                      {externalSpectators.map((spec) => (
+                        <li
+                          key={spec.id}
+                          className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-black/30 border border-sky-300/15 text-xs font-semibold text-amber-50"
+                        >
+                          <span className="truncate">{spec.name}</span>
+                          {spec.id === humanId && (
+                            <span className="text-[10px] font-bold text-emerald-300 shrink-0">
+                              Tu
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-1.5 text-[10px] text-amber-100/70 leading-snug">
+                      Entreranno automaticamente come giocatori alla prossima partita.
+                    </p>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           )}
           {online && online.connectionStatus !== 'connected' && (
             <span className="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-rose-950/75 border border-rose-400/50 text-[10px] font-bold text-rose-200 animate-pulse">
@@ -934,11 +1073,13 @@ export function GameTable({
         )}
       </AnimatePresence>
 
-      {/* Floating Spectator Badge (last_standing) */}
+      {/* Floating Spectator Badge (eliminated KO or external waiting spectator) */}
       {view.isSpectator && (
-        <div className="fixed top-11 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-950/90 border border-sky-400/40 text-sky-100 text-[11px] font-semibold shadow-lg">
-          <Eye aria-hidden="true" className="w-3.5 h-3.5 text-sky-300" />
-          Modalità spettatore · Carte scoperte
+        <div className="fixed top-11 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-950/90 border border-sky-400/40 text-sky-100 text-[11px] font-semibold shadow-lg whitespace-nowrap">
+          <Eye aria-hidden="true" className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+          {canSeeAllCards
+            ? 'Modalità spettatore · Carte scoperte'
+            : 'Modalità spettatore · Carte coperte'}
         </div>
       )}
 
@@ -1104,7 +1245,7 @@ export function GameTable({
                       <span id="blind-ace-title">Asso di Denari alla cieca</span>
                     </div>
                     <p className="text-[11px] sm:text-xs text-amber-100/85">
-                      Scommessa: <strong>{humanPlayer.bid}</strong> · Scegli il valore:
+                      Scommessa: <strong>{humanPlayer?.bid}</strong> · Scegli il valore:
                     </p>
                     <div
                       role="group"
@@ -1280,7 +1421,11 @@ export function GameTable({
             const seatLeft = 50 + radii.rxSeat * polar.cos;
             const seatTop = 50 + radii.rySeat * polar.sin;
             const seatTranslateY =
-              polar.sin < 0 ? -50 + polar.sin * (isShortLandscape ? 14 : 10) : -50;
+              polar.sin < 0
+                ? -50 + polar.sin * (isShortLandscape ? 14 : 10)
+                : isExternalSpectator && polar.sin > 0.7
+                  ? -50 + polar.sin * 8
+                  : -50;
             const member = online?.membersById[player.id];
             const isDisconnected = Boolean(online && member && !member.isBot && !member.connected);
             const canReplaceWithBot = Boolean(online?.isHost && isDisconnected);
@@ -1303,7 +1448,7 @@ export function GameTable({
                   isActiveTurn={isOpponentActiveTurn}
                   isTrickWinner={view.trickWinnerId === player.id}
                   isBlindRound={view.isBlindRound}
-                  isSpectator={view.isSpectator}
+                  canSeeAllCards={canSeeAllCards}
                   spectatorDense={spectatorDense}
                   dense={isDenseTable}
                   isMobile={isMobile}
@@ -1324,7 +1469,27 @@ export function GameTable({
         </div>
       </main>
 
-      {/* Human Player Dock — STRICTLY overflow-visible, zero scrollbars */}
+      {/* Human Player Dock or External Spectator Waiting Bar */}
+      {isExternalSpectator || !humanPlayer ? (
+        <footer className="shrink-0 relative z-20 pt-1">
+          <div className="rounded-2xl bg-[#0c1b15]/92 border border-sky-400/30 px-3 sm:px-4 py-2 sm:py-2.5 shadow-[0_-6px_28px_rgba(0,0,0,0.45)] flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 font-bold text-[10px] shrink-0">
+                <Eye aria-hidden="true" className="w-3 h-3 shrink-0" />
+                Spettatore
+              </span>
+              {selfSpectatorMember?.name && (
+                <span className="font-extrabold text-amber-50 truncate">
+                  {selfSpectatorMember.name}
+                </span>
+              )}
+            </div>
+            <p className="text-amber-100/85 font-medium leading-snug">
+              Partita in corso · Entrerai automaticamente come giocatore a fine partita.
+            </p>
+          </div>
+        </footer>
+      ) : (
       <footer className="shrink-0 relative z-20 overflow-visible pt-1">
         <div
           className={`rounded-2xl bg-[#0c1b15]/92 border px-2.5 sm:px-4 py-1.5 sm:py-2 shadow-[0_-6px_28px_rgba(0,0,0,0.45)] flex flex-col items-center gap-1 sm:gap-1.5 overflow-visible transition-all ${
@@ -1551,6 +1716,7 @@ export function GameTable({
           )}
         </div>
       </footer>
+      )}
 
       <AnimatePresence>
         {showHostTransferModal && (

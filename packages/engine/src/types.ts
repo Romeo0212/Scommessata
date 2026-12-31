@@ -122,6 +122,7 @@ export interface PlayerViewEntry {
 export interface PlayerView {
   viewerId: string;
   isSpectator: boolean;
+  isExternalSpectator: boolean;
   phase: GamePhase;
   config: GameConfig;
   players: PlayerViewEntry[];

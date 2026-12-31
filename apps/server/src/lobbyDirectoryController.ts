@@ -586,14 +586,6 @@ export class LobbyDirectoryController {
       };
     }
 
-    if (record.status === 'in_game') {
-      return {
-        ok: false,
-        code: 'GAME_ALREADY_STARTED',
-        message: 'La partita in questa lobby è già iniziata.',
-      };
-    }
-
     const normalizedCode = normalizeRoomCode(input.roomCode);
     if (!isValidRoomCode(normalizedCode) || normalizedCode !== record.roomCode) {
       return {
