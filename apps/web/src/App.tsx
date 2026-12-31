@@ -260,6 +260,7 @@ export function App() {
           online={{
             roomCode: online.room.roomCode,
             isHost: online.isHost,
+            isActionPending: online.isActionPending,
             connectionStatus:
               online.connectionStatus === 'idle' ? 'disconnected' : online.connectionStatus,
             membersById: onlineMembersById,
@@ -309,6 +310,7 @@ export function App() {
             chat={roundSummaryChatControl}
             onlineReady={{
               hasClickedReady: online.room.readyHumanIds.includes(online.playerId),
+              isActionPending: online.isActionPending,
               readyCount: online.room.readyHumanIds.length,
               requiredCount: online.room.requiredReadyHumanIds.length,
               remainingSeconds: online.roundSummaryRemainingSeconds,

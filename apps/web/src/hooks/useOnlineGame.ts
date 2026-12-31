@@ -71,6 +71,7 @@ export interface UseOnlineGameResult {
   room: RoomSnapshot | null;
   playerId: string | null;
   isHost: boolean;
+  isActionPending: boolean;
   connectionStatus: ConnectionStatus;
   errorMessage: string | null;
   errorCode: RoomErrorCode | null;
@@ -115,6 +116,32 @@ function setUrlRoomParam(roomCode: string | null): void {
   }
 }
 
+const ACTION_LOCK_TIMEOUT_MS = 4500;
+const IN_GAME_ERROR_DISMISS_MS = 4500;
+
+function getActionStateKey(snapshot: RoomSnapshot | null): string {
+  if (!snapshot) return 'none';
+  const view = snapshot.gameView;
+  const isReady = snapshot.yourPlayerId
+    ? snapshot.readyHumanIds.includes(snapshot.yourPlayerId)
+    : false;
+  if (!view) {
+    return `${snapshot.status}:nogame:${isReady ? '1' : '0'}`;
+  }
+  return [
+    snapshot.status,
+    view.cycleNumber,
+    view.roundNumber,
+    view.trickNumber,
+    view.phase,
+    view.turnPlayerId ?? '',
+    view.blindAcePlayerId ?? '',
+    view.trickWinnerId ?? '',
+    view.currentTrick.length,
+    isReady ? '1' : '0',
+  ].join('|');
+}
+
 function computeRemainingSeconds(
   deadlineMs: number | null,
   clockOffsetMs: number,
@@ -134,6 +161,7 @@ export function useOnlineGame(): UseOnlineGameResult {
   const [skipToastMessage, setSkipToastMessage] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [isActionPending, setIsActionPending] = useState(false);
 
   const [turnRemainingSeconds, setTurnRemainingSeconds] = useState<number | null>(null);
   const [trickRemainingSeconds, setTrickRemainingSeconds] = useState<number | null>(null);
@@ -147,21 +175,68 @@ export function useOnlineGame(): UseOnlineGameResult {
   const hasJoinedOnceRef = useRef(false);
   const clockOffsetRef = useRef(0);
   const noticeTimerRef = useRef<number | null>(null);
+  const noticeIsErrorRef = useRef(false);
+  const errorTimerRef = useRef<number | null>(null);
   const chatErrorTimerRef = useRef<number | null>(null);
   const skipToastRoundRef = useRef<number | null>(null);
+  const actionPendingRef = useRef(false);
+  const actionLockTimerRef = useRef<number | null>(null);
+  const currentActionStateKeyRef = useRef<string>('none');
+  const pendingActionStateKeyRef = useRef<string | null>(null);
 
   // Stats deduplication keyed by roomCode + match lifecycle
   const statsSessionIdRef = useRef<string>('');
   const recordedRoundsRef = useRef<Set<string>>(new Set());
   const recordedGameOverRef = useRef<boolean>(false);
 
-  const send = useCallback((message: ClientMessage) => {
-    const socket = socketRef.current;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify(message));
+  const releaseActionLock = useCallback(() => {
+    if (actionLockTimerRef.current !== null) {
+      window.clearTimeout(actionLockTimerRef.current);
+      actionLockTimerRef.current = null;
+    }
+    actionPendingRef.current = false;
+    pendingActionStateKeyRef.current = null;
+    setIsActionPending(false);
   }, []);
 
+  const send = useCallback((message: ClientMessage): boolean => {
+    const socket = socketRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify(message));
+    return true;
+  }, []);
+
+  const sendGameplayAction = useCallback(
+    (message: ClientMessage): boolean => {
+      if (actionPendingRef.current) return false;
+      const socket = socketRef.current;
+      if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+
+      actionPendingRef.current = true;
+      pendingActionStateKeyRef.current = currentActionStateKeyRef.current;
+      setIsActionPending(true);
+
+      if (actionLockTimerRef.current !== null) {
+        window.clearTimeout(actionLockTimerRef.current);
+      }
+      actionLockTimerRef.current = window.setTimeout(() => {
+        actionLockTimerRef.current = null;
+        actionPendingRef.current = false;
+        pendingActionStateKeyRef.current = null;
+        setIsActionPending(false);
+      }, ACTION_LOCK_TIMEOUT_MS);
+
+      socket.send(JSON.stringify(message));
+      return true;
+    },
+    [],
+  );
+
   const clearError = useCallback(() => {
+    if (errorTimerRef.current !== null) {
+      window.clearTimeout(errorTimerRef.current);
+      errorTimerRef.current = null;
+    }
     setErrorMessage(null);
     setErrorCode(null);
   }, []);
@@ -179,8 +254,14 @@ export function useOnlineGame(): UseOnlineGameResult {
       if (noticeTimerRef.current !== null) {
         window.clearTimeout(noticeTimerRef.current);
       }
+      if (errorTimerRef.current !== null) {
+        window.clearTimeout(errorTimerRef.current);
+      }
       if (chatErrorTimerRef.current !== null) {
         window.clearTimeout(chatErrorTimerRef.current);
+      }
+      if (actionLockTimerRef.current !== null) {
+        window.clearTimeout(actionLockTimerRef.current);
       }
     };
   }, []);
@@ -190,8 +271,13 @@ export function useOnlineGame(): UseOnlineGameResult {
       window.clearTimeout(noticeTimerRef.current);
       noticeTimerRef.current = null;
     }
+    const wasErrorNotice = noticeIsErrorRef.current;
+    noticeIsErrorRef.current = false;
     setNotice(null);
-  }, []);
+    if (wasErrorNotice) {
+      clearError();
+    }
+  }, [clearError]);
 
   const dismissSkipToast = useCallback(() => {
     setSkipToastMessage(null);
@@ -208,8 +294,9 @@ export function useOnlineGame(): UseOnlineGameResult {
     ({ nickname, lobbyName, visibility, listed }: CreateRoomParams) => {
       const code = generateRoomCode();
       const safeName = nickname.trim() || 'Ospite';
-      setErrorMessage(null);
-      setErrorCode(null);
+      releaseActionLock();
+      currentActionStateKeyRef.current = 'none';
+      clearError();
       setNotice(null);
       setRoom(null);
       setSkipToastMessage(null);
@@ -228,20 +315,22 @@ export function useOnlineGame(): UseOnlineGameResult {
         listed,
       });
     },
-    [resetMatchStatsTracking, clearChatError],
+    [resetMatchStatsTracking, clearChatError, clearError, releaseActionLock],
   );
 
   const joinRoom = useCallback(
     (rawCode: string, nickname: string, joinMode: JoinMode = 'code') => {
       const code = normalizeRoomCode(rawCode);
       if (!isValidRoomCode(code)) {
+        clearError();
         setErrorCode('WRONG_ROOM_CODE');
         setErrorMessage('Codice stanza non valido (5 caratteri, senza O/0 o I/1).');
         return;
       }
       const safeName = nickname.trim() || 'Ospite';
-      setErrorMessage(null);
-      setErrorCode(null);
+      releaseActionLock();
+      currentActionStateKeyRef.current = 'none';
+      clearError();
       setNotice(null);
       setRoom(null);
       setSkipToastMessage(null);
@@ -253,7 +342,7 @@ export function useOnlineGame(): UseOnlineGameResult {
       setConnectionStatus('connecting');
       setTarget({ roomCode: code, nickname: safeName, intent: 'join', joinMode });
     },
-    [resetMatchStatsTracking, clearChatError],
+    [resetMatchStatsTracking, clearChatError, clearError, releaseActionLock],
   );
 
   const exitToMenu = useCallback(
@@ -263,6 +352,8 @@ export function useOnlineGame(): UseOnlineGameResult {
         type: 'leave_room',
         ...(safeNextHostId ? { nextHostId: safeNextHostId } : {}),
       });
+      releaseActionLock();
+      currentActionStateKeyRef.current = 'none';
       clearActiveOnlineSession();
       setUrlRoomParam(null);
       hasJoinedOnceRef.current = false;
@@ -271,15 +362,14 @@ export function useOnlineGame(): UseOnlineGameResult {
       setConnectionStatus('idle');
       setNotice(null);
       setSkipToastMessage(null);
-      setErrorMessage(null);
-      setErrorCode(null);
+      clearError();
       setChatMessages([]);
       clearChatError();
       setTurnRemainingSeconds(null);
       setTrickRemainingSeconds(null);
       setRoundSummaryRemainingSeconds(null);
     },
-    [send, clearChatError],
+    [send, clearChatError, clearError, releaseActionLock],
   );
 
   // Connect & maintain PartySocket lifecycle (React 19 StrictMode safe: never sends leave_room on cleanup!)
@@ -328,13 +418,21 @@ export function useOnlineGame(): UseOnlineGameResult {
 
       if (data.type === 'room_state') {
         const snapshot = data.snapshot;
+        const nextActionStateKey = getActionStateKey(snapshot);
+        currentActionStateKeyRef.current = nextActionStateKey;
+        if (
+          actionPendingRef.current &&
+          (pendingActionStateKeyRef.current === null ||
+            nextActionStateKey !== pendingActionStateKeyRef.current)
+        ) {
+          releaseActionLock();
+        }
         const offset = snapshot.serverNowMs - Date.now();
         clockOffsetRef.current = offset;
         setClockOffsetMs(offset);
         hasJoinedOnceRef.current = true;
         intentRef.current = 'join';
-        setErrorMessage(null);
-        setErrorCode(null);
+        clearError();
         setRoom(snapshot);
         const incomingChat = snapshot.chatHistory ?? [];
         setChatMessages((prev) => {
@@ -371,11 +469,13 @@ export function useOnlineGame(): UseOnlineGameResult {
       }
 
       if (data.type === 'notice') {
+        noticeIsErrorRef.current = false;
         setNotice(data.notice);
         if (noticeTimerRef.current !== null) {
           window.clearTimeout(noticeTimerRef.current);
         }
         noticeTimerRef.current = window.setTimeout(() => {
+          noticeIsErrorRef.current = false;
           setNotice(null);
           noticeTimerRef.current = null;
         }, 4500);
@@ -384,6 +484,8 @@ export function useOnlineGame(): UseOnlineGameResult {
 
       if (data.type === 'kicked') {
         cancelled = true;
+        releaseActionLock();
+        currentActionStateKeyRef.current = 'none';
         clearActiveOnlineSession();
         setUrlRoomParam(null);
         hasJoinedOnceRef.current = false;
@@ -425,8 +527,14 @@ export function useOnlineGame(): UseOnlineGameResult {
           return;
         }
 
+        releaseActionLock();
+
         const fatalBeforeJoin = !hasJoinedOnceRef.current;
 
+        if (errorTimerRef.current !== null) {
+          window.clearTimeout(errorTimerRef.current);
+          errorTimerRef.current = null;
+        }
         setErrorMessage(data.message);
         setErrorCode(data.code);
         if (fatalBeforeJoin) {
@@ -436,6 +544,7 @@ export function useOnlineGame(): UseOnlineGameResult {
           setConnectionStatus('idle');
           setTarget(null);
         } else {
+          noticeIsErrorRef.current = true;
           setNotice({
             id: `err_${Date.now()}`,
             message: data.message,
@@ -446,15 +555,22 @@ export function useOnlineGame(): UseOnlineGameResult {
             window.clearTimeout(noticeTimerRef.current);
           }
           noticeTimerRef.current = window.setTimeout(() => {
+            noticeIsErrorRef.current = false;
             setNotice(null);
             noticeTimerRef.current = null;
-          }, 4000);
+          }, IN_GAME_ERROR_DISMISS_MS);
+          errorTimerRef.current = window.setTimeout(() => {
+            setErrorMessage(null);
+            setErrorCode(null);
+            errorTimerRef.current = null;
+          }, IN_GAME_ERROR_DISMISS_MS);
         }
       }
     };
 
     const handleClose = (event: CloseEvent) => {
       if (cancelled) return;
+      releaseActionLock();
       // 4000 = Superseded by another connection for the same playerId
       // 4001 = Kicked by host (do not auto-reconnect)
       if (event.code === 4000 || event.code === 4001) {
@@ -499,6 +615,7 @@ export function useOnlineGame(): UseOnlineGameResult {
 
     return () => {
       cancelled = true;
+      releaseActionLock();
       if (socket) {
         socket.removeEventListener('open', handleOpen);
         socket.removeEventListener('message', handleMessage);
@@ -592,23 +709,35 @@ export function useOnlineGame(): UseOnlineGameResult {
     }
   }, [room?.gameView, room?.yourPlayerId]);
 
-  // Gameplay actions
-  const submitBid = useCallback((bid: number) => send({ type: 'submit_bid', bid }), [send]);
+  // Gameplay actions (protected by synchronous in-flight lock to prevent duplicate WebSocket sends)
+  const submitBid = useCallback(
+    (bid: number) => {
+      sendGameplayAction({ type: 'submit_bid', bid });
+    },
+    [sendGameplayAction],
+  );
   const playCard = useCallback(
-    (cardId: CardId, aceChoice?: AceChoice) =>
-      send({
+    (cardId: CardId, aceChoice?: AceChoice) => {
+      sendGameplayAction({
         type: 'play_card',
         cardId,
         ...(aceChoice ? { aceChoice } : {}),
-      }),
-    [send],
+      });
+    },
+    [sendGameplayAction],
   );
   const chooseBlindAce = useCallback(
-    (aceChoice: AceChoice) => send({ type: 'choose_blind_ace', aceChoice }),
-    [send],
+    (aceChoice: AceChoice) => {
+      sendGameplayAction({ type: 'choose_blind_ace', aceChoice });
+    },
+    [sendGameplayAction],
   );
-  const advanceAfterTrick = useCallback(() => send({ type: 'advance_after_trick' }), [send]);
-  const advanceAfterRound = useCallback(() => send({ type: 'ready_next_round' }), [send]);
+  const advanceAfterTrick = useCallback(() => {
+    sendGameplayAction({ type: 'advance_after_trick' });
+  }, [sendGameplayAction]);
+  const advanceAfterRound = useCallback(() => {
+    sendGameplayAction({ type: 'ready_next_round' });
+  }, [sendGameplayAction]);
   const rematch = useCallback(() => send({ type: 'return_to_lobby' }), [send]);
 
   // Lobby & host actions
@@ -698,6 +827,7 @@ export function useOnlineGame(): UseOnlineGameResult {
     room,
     playerId,
     isHost,
+    isActionPending,
     connectionStatus,
     errorMessage,
     errorCode,

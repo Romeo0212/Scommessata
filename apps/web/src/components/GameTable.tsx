@@ -36,6 +36,7 @@ import { ChatToggleButton, type RoomChatButtonControl } from './RoomChat';
 export interface OnlineTableMeta {
   roomCode: string;
   isHost: boolean;
+  isActionPending?: boolean;
   connectionStatus: 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
   membersById: Record<string, RoomMember>;
   trickPauseMode: TrickPauseMode;
@@ -527,6 +528,7 @@ export function GameTable({
   const isHumanPlaying = view.phase === 'PLAYING_TRICK' && view.turnPlayerId === humanId;
   const isHumanBlindAce =
     view.phase === 'BLIND_ACE_CHOICE' && view.blindAcePlayerId === humanId;
+  const isActionPending = Boolean(online?.isActionPending);
 
   const activeTurnPlayer = view.players.find((p) => p.id === view.turnPlayerId);
   const blindAcePlayer = view.players.find((p) => p.id === view.blindAcePlayerId);
@@ -780,7 +782,8 @@ export function GameTable({
       view.phase !== 'TRICK_RESULT' ||
       isModalOpen ||
       showHostTransferModal ||
-      !canAdvanceTrickManually
+      !canAdvanceTrickManually ||
+      isActionPending
     ) {
       return undefined;
     }
@@ -794,10 +797,17 @@ export function GameTable({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [view.phase, isModalOpen, showHostTransferModal, canAdvanceTrickManually, onAdvanceAfterTrick]);
+  }, [
+    view.phase,
+    isModalOpen,
+    showHostTransferModal,
+    canAdvanceTrickManually,
+    isActionPending,
+    onAdvanceAfterTrick,
+  ]);
 
   const handleHandCardClick = (card: Card) => {
-    if (!isHumanPlaying) return;
+    if (!isHumanPlaying || isActionPending) return;
     if (isAceOfDenari(card)) {
       setSelectedAceCardId((prev) => (prev === card.id ? null : card.id));
       return;
@@ -807,6 +817,7 @@ export function GameTable({
   };
 
   const handlePlayAceChoice = (cardId: CardId, choice: AceChoice) => {
+    if (!isHumanPlaying || isActionPending) return;
     setSelectedAceCardId(null);
     onPlayCard(cardId, choice);
   };
@@ -1119,7 +1130,10 @@ export function GameTable({
                     type="button"
                     tabIndex={-1}
                     aria-hidden="true"
-                    onClick={onAdvanceAfterTrick}
+                    disabled={isActionPending}
+                    onClick={() => {
+                      if (!isActionPending) onAdvanceAfterTrick();
+                    }}
                     className="absolute inset-0 z-[11] rounded-[inherit] bg-transparent border-0 cursor-pointer"
                   />
                 )}
@@ -1192,8 +1206,11 @@ export function GameTable({
                           <button
                             key={bid}
                             type="button"
-                            disabled={forbidden}
-                            onClick={() => onSubmitBid(bid)}
+                            disabled={forbidden || isActionPending}
+                            onClick={() => {
+                              if (!isHumanBidding || isActionPending) return;
+                              onSubmitBid(bid);
+                            }}
                             aria-label={
                               forbidden
                                 ? `Scommessa ${bid} vietata per vincolo del mazziere`
@@ -1254,7 +1271,11 @@ export function GameTable({
                     >
                       <button
                         type="button"
-                        onClick={() => onChooseBlindAce('HIGH')}
+                        disabled={isActionPending}
+                        onClick={() => {
+                          if (!isHumanBlindAce || isActionPending) return;
+                          onChooseBlindAce('HIGH');
+                        }}
                         className="py-2 px-2.5 rounded-xl bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-black text-xs sm:text-sm shadow-[0_0_20px_rgba(245,158,11,0.42)] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a1c15]"
                       >
                         Massima (+)
@@ -1264,7 +1285,11 @@ export function GameTable({
                       </button>
                       <button
                         type="button"
-                        onClick={() => onChooseBlindAce('LOW')}
+                        disabled={isActionPending}
+                        onClick={() => {
+                          if (!isHumanBlindAce || isActionPending) return;
+                          onChooseBlindAce('LOW');
+                        }}
                         className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-500/70 font-black text-xs sm:text-sm transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a1c15]"
                       >
                         Minima (−)
@@ -1361,11 +1386,12 @@ export function GameTable({
                     {canAdvanceTrickManually ? (
                       <motion.button
                         type="button"
+                        disabled={isActionPending}
                         initial={{ opacity: 0, scale: 0.92 }}
                         animate={{ opacity: 1, scale: 1 }}
                         exit={{ opacity: 0, scale: 0.92 }}
                         onClick={() => {
-                          onAdvanceAfterTrick();
+                          if (!isActionPending) onAdvanceAfterTrick();
                         }}
                         className="pointer-events-auto flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-1 sm:py-2 rounded-2xl sm:rounded-full bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-[10px] sm:text-xs shadow-[0_8px_28px_rgba(0,0,0,0.65),0_0_22px_rgba(251,191,36,0.45)] border border-amber-100 max-w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b3022]"
                       >
@@ -1639,7 +1665,7 @@ export function GameTable({
                             zIndex: isSelectedAce ? 35 : idx + 1,
                           }}
                           whileHover={
-                            isHumanPlaying
+                            isHumanPlaying && !isActionPending
                               ? { y: -14, rotate: 0, scale: 1.06, zIndex: 40 }
                               : undefined
                           }
@@ -1649,8 +1675,8 @@ export function GameTable({
                           <PlayingCard
                             card={card}
                             size="hand"
-                            interactive={isHumanPlaying}
-                            disabled={!isHumanPlaying}
+                            interactive={isHumanPlaying && !isActionPending}
+                            disabled={!isHumanPlaying || isActionPending}
                             selected={isSelectedAce}
                             ariaExpanded={isAce && isHumanPlaying ? isSelectedAce : undefined}
                             buttonRef={isAce ? aceCardButtonRef : undefined}
@@ -1678,6 +1704,7 @@ export function GameTable({
                                 <button
                                   ref={aceHighButtonRef}
                                   type="button"
+                                  disabled={isActionPending}
                                   onClick={() => handlePlayAceChoice(card.id, 'HIGH')}
                                   className="px-2.5 py-1.5 rounded-lg bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-black text-[11px] transition cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0d221a]"
                                 >
@@ -1685,6 +1712,7 @@ export function GameTable({
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={isActionPending}
                                   onClick={() => handlePlayAceChoice(card.id, 'LOW')}
                                   className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-500/70 font-black text-[11px] transition cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0d221a]"
                                 >
