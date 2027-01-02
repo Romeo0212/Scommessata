@@ -90,15 +90,15 @@ function getTableRadii(
 ): TableRadii {
   if (isMobile) {
     if (totalPlayers >= 7) {
-      return { rxSeat: 51.5, rySeat: 55, rxCard: 32, ryCard: 29 };
+      return { rxSeat: 51.5, rySeat: 55, rxCard: 28.5, ryCard: 26.5 };
     }
     if (totalPlayers === 6) {
-      return { rxSeat: 51.5, rySeat: 55, rxCard: 32, ryCard: 28 };
+      return { rxSeat: 51.5, rySeat: 55, rxCard: 28, ryCard: 25.5 };
     }
     if (totalPlayers === 5) {
-      return { rxSeat: 51.5, rySeat: 55, rxCard: 32, ryCard: 27 };
+      return { rxSeat: 51.5, rySeat: 55, rxCard: 27, ryCard: 24.5 };
     }
-    return { rxSeat: 51.5, rySeat: 55, rxCard: 31, ryCard: 25 };
+    return { rxSeat: 51.5, rySeat: 55, rxCard: 26, ryCard: 23 };
   }
 
   // Landscape tablet / compact-height desktop (>= 640px wide, <= 760px tall)
@@ -245,11 +245,13 @@ function OpponentSeat({
 
   return (
     <div
-      className={`relative flex flex-col items-center gap-0.5 sm:gap-1 rounded-2xl border backdrop-blur-md transition-all ${
+      className={`relative flex flex-col items-center rounded-2xl border backdrop-blur-md transition-all ${
+        showSpectatorHand ? 'gap-[1px] sm:gap-1' : 'gap-0.5 sm:gap-1'
+      } ${
         showSpectatorHand
           ? spectatorDense
-            ? 'px-1.5 py-1 sm:px-2 sm:py-1.5 w-max min-w-[68px] sm:min-w-[96px]'
-            : 'px-2 py-1 sm:px-2.5 sm:py-1.5 w-max min-w-[78px] sm:min-w-[116px]'
+            ? 'px-1 py-0.5 sm:px-2 sm:py-1.5 w-max min-w-[64px] sm:min-w-[96px]'
+            : 'px-1.5 py-0.5 sm:px-2.5 sm:py-1.5 w-max min-w-[72px] sm:min-w-[116px]'
           : dense
             ? 'px-1.5 py-0.5 sm:px-2.5 sm:py-1.5 min-w-[60px] sm:min-w-[90px] max-w-[78px] sm:max-w-[116px]'
             : 'px-1.5 py-1 sm:px-3 sm:py-2 min-w-[70px] sm:min-w-[104px] max-w-[88px] sm:max-w-[132px]'
@@ -381,8 +383,8 @@ function OpponentSeat({
           className={
             showSpectatorHand
               ? spectatorDense
-                ? 'flex flex-wrap sm:flex-nowrap items-center justify-center gap-[2px] sm:gap-[3px] pt-0.5 max-w-[68px] sm:max-w-none'
-                : 'flex flex-wrap sm:flex-nowrap items-center justify-center gap-[3px] sm:gap-0.5 md:gap-1 pt-0.5 max-w-[78px] sm:max-w-none'
+                ? 'flex flex-wrap sm:flex-nowrap items-center justify-center gap-[1.5px] sm:gap-[3px] pt-0 sm:pt-0.5 max-w-[66px] sm:max-w-none'
+                : 'flex flex-wrap sm:flex-nowrap items-center justify-center gap-[2px] sm:gap-0.5 md:gap-1 pt-0 sm:pt-0.5 max-w-[72px] sm:max-w-none'
               : isBlindRound
                 ? 'flex items-center justify-center pt-0.5'
                 : 'flex items-center justify-center -space-x-2.5 sm:-space-x-2 pt-0.5'
@@ -1378,68 +1380,68 @@ export function GameTable({
                   );
                 })}
               </AnimatePresence>
-
-              {/* TRICK_RESULT Banner — Centered in the Open Eye of the Card Ring */}
-              <AnimatePresence>
-                {view.phase === 'TRICK_RESULT' && trickWinnerPlayer && (
-                  <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 flex justify-center max-w-[46%] sm:max-w-[56%]">
-                    {canAdvanceTrickManually ? (
-                      <motion.button
-                        type="button"
-                        disabled={isActionPending}
-                        initial={{ opacity: 0, scale: 0.92 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.92 }}
-                        onClick={() => {
-                          if (!isActionPending) onAdvanceAfterTrick();
-                        }}
-                        className="pointer-events-auto flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-1 sm:py-2 rounded-2xl sm:rounded-full bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-[10px] sm:text-xs shadow-[0_8px_28px_rgba(0,0,0,0.65),0_0_22px_rgba(251,191,36,0.45)] border border-amber-100 max-w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b3022]"
-                      >
-                        <span className="hidden sm:inline-flex items-center gap-1.5 truncate">
-                          <span className="truncate">
-                            {trickWinnerPlayer.name} vince la mano · Clicca qui o premi Spazio
-                          </span>
-                          <ArrowRight aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
-                        </span>
-                        <span className="sm:hidden flex flex-col items-center leading-tight">
-                          <span className="truncate max-w-[104px]">
-                            {trickWinnerPlayer.name} vince
-                          </span>
-                          <span className="inline-flex items-center gap-0.5 text-[9px] font-bold opacity-85">
-                            Avanti
-                            <ArrowRight aria-hidden="true" className="w-2.5 h-2.5 shrink-0" />
-                          </span>
-                        </span>
-                      </motion.button>
-                    ) : (
-                      <motion.div
-                        initial={{ opacity: 0, scale: 0.92 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.92 }}
-                        className="flex items-center justify-center gap-2 px-3 sm:px-4 py-1.5 rounded-2xl sm:rounded-full bg-[#0a1c15]/94 border border-amber-300/60 text-amber-200 font-extrabold text-[10px] sm:text-xs shadow-[0_8px_28px_rgba(0,0,0,0.65)] max-w-full"
-                      >
-                        {online?.trickTimer && (
-                          <CountdownRing
-                            deadlineMs={online.trickTimer.deadlineMs}
-                            totalMs={online.trickTimer.totalMs}
-                            clockOffsetMs={online.clockOffsetMs}
-                            size="sm"
-                            urgentThresholdSec={0}
-                            title="Prossima mano"
-                          />
-                        )}
-                        <span className="truncate">
-                          {trickWinnerPlayer.name} vince
-                          {online?.trickPauseMode === 'host' ? ' · Attesa Host' : ''}
-                        </span>
-                      </motion.div>
-                    )}
-                  </div>
-                )}
-              </AnimatePresence>
               </div>
             </div>
           </div>
+
+          {/* TRICK_RESULT Banner — Centered in the Open Eye of the Card Ring */}
+          <AnimatePresence>
+            {view.phase === 'TRICK_RESULT' && trickWinnerPlayer && (
+              <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 flex justify-center w-max max-w-[min(92vw,320px)] sm:max-w-[56%]">
+                {canAdvanceTrickManually ? (
+                  <motion.button
+                    type="button"
+                    disabled={isActionPending}
+                    initial={{ opacity: 0, scale: 0.92 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.92 }}
+                    onClick={() => {
+                      if (!isActionPending) onAdvanceAfterTrick();
+                    }}
+                    className="pointer-events-auto flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-1 sm:py-2 rounded-2xl sm:rounded-full bg-gradient-to-b from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-amber-950 font-extrabold text-[10px] sm:text-xs shadow-[0_8px_28px_rgba(0,0,0,0.65),0_0_22px_rgba(251,191,36,0.45)] border border-amber-100 max-w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b3022]"
+                  >
+                    <span className="hidden sm:inline-flex items-center gap-1.5 truncate">
+                      <span className="truncate">
+                        {trickWinnerPlayer.name} vince la mano · Clicca qui o premi Spazio
+                      </span>
+                      <ArrowRight aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                    </span>
+                    <span className="sm:hidden flex flex-col items-center leading-tight">
+                      <span className="text-center [overflow-wrap:anywhere] line-clamp-2">
+                        {trickWinnerPlayer.name} vince
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 text-[9px] font-bold opacity-85">
+                        Avanti
+                        <ArrowRight aria-hidden="true" className="w-2.5 h-2.5 shrink-0" />
+                      </span>
+                    </span>
+                  </motion.button>
+                ) : (
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.92 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.92 }}
+                    className="flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-1 sm:py-1.5 rounded-2xl sm:rounded-full bg-[#0a1c15]/94 border border-amber-300/60 text-amber-200 font-extrabold text-[10px] sm:text-xs shadow-[0_8px_28px_rgba(0,0,0,0.65)] max-w-full"
+                  >
+                    {online?.trickTimer && (
+                      <CountdownRing
+                        deadlineMs={online.trickTimer.deadlineMs}
+                        totalMs={online.trickTimer.totalMs}
+                        clockOffsetMs={online.clockOffsetMs}
+                        size={isMobile ? 'xs' : 'sm'}
+                        urgentThresholdSec={0}
+                        title="Prossima mano"
+                      />
+                    )}
+                    <span className="text-center leading-tight [overflow-wrap:anywhere] line-clamp-2 sm:truncate sm:text-left sm:line-clamp-none">
+                      {trickWinnerPlayer.name} vince
+                      {online?.trickPauseMode === 'host' ? ' · Attesa Host' : ''}
+                    </span>
+                  </motion.div>
+                )}
+              </div>
+            )}
+          </AnimatePresence>
 
           {/* Opponents Positioned Around Wooden Oval Perimeter (Exact Same Polar Angles) */}
           {orderedOpponents.map((player) => {

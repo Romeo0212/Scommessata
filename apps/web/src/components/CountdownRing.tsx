@@ -9,13 +9,14 @@ export interface CountdownRingProps {
   deadlineMs: number;
   totalMs: number;
   clockOffsetMs?: number;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg';
   urgentThresholdSec?: number;
   className?: string;
   title?: string;
 }
 
 const SIZE_CONFIG = {
+  xs: { box: 26, radius: 10, stroke: 2.5, textClass: 'text-[9px]' },
   sm: { box: 34, radius: 13.5, stroke: 3, textClass: 'text-[10px]' },
   md: { box: 44, radius: 18, stroke: 3.5, textClass: 'text-xs' },
   lg: { box: 54, radius: 22.5, stroke: 4, textClass: 'text-sm' },
